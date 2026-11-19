@@ -1,0 +1,10 @@
+{
+  "_aide": "Copier en config.json. Indiquer soit la ville, soit latitude/longitude.",
+  "port": 8080,
+  "ville": "Toulouse",
+  "latitude": null,
+  "longitude": null,
+  "source_usage": "auto",
+  "meteo_cache_min": 15,
+  "usage_cache_min": 3
+}

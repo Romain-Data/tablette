@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Tablette</title>
+<style>
+/* Volontairement simple : pas de flexbox récent, pas de variables CSS,
+   pour le navigateur d'Android 4.4. Mise en page en display:table. */
+html, body { margin: 0; padding: 0; height: 100%; }
+body {
+  background: #efeee9;
+  color: #161616;
+  font-family: "Helvetica Neue", Helvetica, Roboto, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
+  overflow: hidden;
+}
+.serif { font-family: Georgia, "Droid Serif", "Noto Serif", "Times New Roman", serif; }
+#page { position: absolute; top: 0; left: 0; right: 0; bottom: 0; padding: 44px 56px 30px; }
+.row { display: table; width: 100%; table-layout: fixed; }
+.cell { display: table-cell; vertical-align: top; }
+.rule { border: 0; border-top: 1.5px solid #161616; margin: 0; height: 0; }
+.rule.thin { border-top-width: 1px; border-top-color: #8a8a86; }
+.label {
+  font-size: 15px; letter-spacing: 2.5px; text-transform: uppercase; color: #55554f;
+}
+
+/* ---- heure */
+#col-time { width: 56%; padding-right: 40px; }
+#date { font-size: 22px; letter-spacing: 1px; margin-top: 4px; }
+#clock { font-size: 210px; line-height: 1; margin: 18px 0 0 -8px; font-weight: normal; letter-spacing: -6px; }
+
+/* ---- météo */
+#col-weather { border-left: 1px solid #8a8a86; padding-left: 40px; }
+#w-now { display: table; margin-top: 18px; }
+#w-icon, #w-temp { display: table-cell; vertical-align: middle; }
+#w-icon svg { width: 96px; height: 96px; display: block; }
+#w-temp { font-size: 92px; line-height: 1; padding-left: 22px; }
+#w-temp sup { font-size: 40px; vertical-align: top; position: relative; top: 8px; }
+#w-desc { font-size: 24px; margin-top: 14px; }
+#w-meta { font-size: 16px; color: #55554f; margin-top: 8px; line-height: 1.5; }
+#w-days { margin-top: 22px; }
+.day { display: table-cell; width: 33.3%; padding-top: 12px; border-top: 1px solid #8a8a86; }
+.day + .day { padding-left: 14px; }
+.day .d { font-size: 15px; letter-spacing: 2px; text-transform: uppercase; color: #55554f; }
+.day svg { width: 40px; height: 40px; display: block; margin: 6px 0 4px -2px; }
+.day .t { font-size: 20px; }
+.day .t span { color: #6c6c66; }
+
+/* ---- usage Claude */
+#usage { margin-top: 34px; }
+#usage-head { margin: 18px 0 18px; }
+#usage-head .cell:last-child { text-align: right; }
+.gauges .g { display: table-cell; vertical-align: top; padding-right: 48px; }
+.gauges .g:last-child { padding-right: 0; }
+.g .name { font-size: 18px; margin-bottom: 10px; }
+.g .pct { font-size: 64px; line-height: 1; }
+.g .pct small { font-size: 28px; }
+.bar { height: 16px; border: 1.5px solid #161616; margin: 14px 0 10px; position: relative; background: #efeee9; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #161616; display: block; }
+.bar b { position: absolute; top: -6px; bottom: -6px; width: 0; border-left: 1px dashed #161616; display: block; }
+.g .reset { font-size: 15px; color: #55554f; }
+.local { font-size: 22px; line-height: 1.5; }
+.local .big { font-size: 64px; line-height: 1; display: block; margin-bottom: 8px; }
+.note { font-size: 14px; color: #6c6c66; margin-top: 14px; line-height: 1.5; }
+
+#foot { position: absolute; left: 56px; right: 56px; bottom: 22px; font-size: 13px; color: #8a8a86; letter-spacing: 1px; }
+#foot span { float: right; }
+
+/* ---- portrait (tablette tenue debout) */
+@media (orientation: portrait) {
+  #page { padding: 40px 44px; }
+  #col-time, #col-weather { display: block; width: auto; border-left: 0; padding: 0; }
+  #col-weather { border-top: 1px solid #8a8a86; margin-top: 30px; padding-top: 24px; }
+  #clock { font-size: 190px; }
+  .gauges .g { padding-right: 28px; }
+  .g .pct, .local .big { font-size: 52px; }
+  .g .reset { font-size: 14px; }
+}
+/* écrans plus petits que la SM-T560 (1280×800) */
+@media (max-height: 700px) and (orientation: landscape) {
+  #page { padding: 26px 36px; }
+  #clock { font-size: 150px; letter-spacing: -4px; }
+  #w-temp { font-size: 70px; }
+  #w-icon svg { width: 72px; height: 72px; }
+  .g .pct, .local .big { font-size: 48px; }
+  #usage { margin-top: 20px; }
+}
+</style>
+</head>
+<body>
+<div id="page">
+  <div class="row">
+    <div class="cell" id="col-time">
+      <div class="label">Aujourd'hui</div>
+      <div id="date" class="serif">&nbsp;</div>
+      <div id="clock" class="serif">--:--</div>
+    </div>
+    <div class="cell" id="col-weather">
+      <div class="label" id="w-city">Météo</div>
+      <div id="w-now"><div id="w-icon"></div><div id="w-temp" class="serif">–</div></div>
+      <div id="w-desc" class="serif">&nbsp;</div>
+      <div id="w-meta">&nbsp;</div>
+      <div id="w-days" class="row"></div>
+    </div>
+  </div>
+
+  <div id="usage">
+    <hr class="rule">
+    <div id="usage-head" class="row">
+      <div class="cell label">Claude · abonnement</div>
+      <div class="cell label" id="usage-plan"></div>
+    </div>
+    <div id="usage-body"><div class="note">Chargement…</div></div>
+  </div>
+
+  <div id="foot">TABLETTE<span id="updated"></span></div>
+</div>
+
+<script>
+(function () {
+  var JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+  var MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet',
+              'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+  var offset = 0;          // décalage horloge tablette / serveur
+  var lastMinute = -1;
+  var lastOk = 0;
+
+  function $(id) { return document.getElementById(id); }
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  function now() { return new Date(new Date().getTime() + offset); }
+  function hm(d) { return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  /* ---------- icônes au trait, façon dessin à l'encre */
+  var S = '<svg viewBox="0 0 48 48" fill="none" stroke="#161616" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">';
+  var CLOUD = '<path d="M14 36h21a8 8 0 0 0 0-16 11 11 0 0 0-21 2.5A7 7 0 0 0 14 36z"/>';
+  var ICONS = {
+    soleil: S + '<circle cx="24" cy="24" r="8"/><path d="M24 6v5M24 37v5M6 24h5M37 24h5M11.3 11.3l3.5 3.5M33.2 33.2l3.5 3.5M11.3 36.7l3.5-3.5M33.2 14.8l3.5-3.5"/></svg>',
+    lune: S + '<path d="M31 9a15 15 0 1 0 8 25A13 13 0 0 1 31 9z"/></svg>',
+    eclaircie: S + '<circle cx="17" cy="17" r="6"/><path d="M17 5v3M5 17h3M8.5 8.5l2 2M25.5 8.5l-2 2"/>' +
+      '<path d="M17 39h17a7 7 0 0 0 0-14 9 9 0 0 0-17 2 6 6 0 0 0 0 12z" fill="#efeee9"/></svg>',
+    nuage: S + CLOUD + '</svg>',
+    brouillard: S + '<path d="M8 18h32M12 25h26M8 32h30M14 39h20"/></svg>',
+    pluie: S + '<path d="M14 30h21a8 8 0 0 0 0-16 11 11 0 0 0-21 2.5A7 7 0 0 0 14 30z"/><path d="M17 35l-2 5M25 35l-2 5M33 35l-2 5"/></svg>',
+    neige: S + '<path d="M14 30h21a8 8 0 0 0 0-16 11 11 0 0 0-21 2.5A7 7 0 0 0 14 30z"/><path d="M16 37v.1M24 40v.1M32 37v.1M20 43v.1M28 43v.1" stroke-width="3.4"/></svg>',
+    orage: S + '<path d="M14 30h21a8 8 0 0 0 0-16 11 11 0 0 0-21 2.5A7 7 0 0 0 14 30z"/><path d="M25 32l-5 7h7l-4 6"/></svg>'
+  };
+  function icon(name) { return ICONS[name] || ICONS.nuage; }
+
+  /* ---------- heure */
+  function tick() {
+    var d = now();
+    if (d.getMinutes() === lastMinute) return;
+    lastMinute = d.getMinutes();
+    $('clock').innerHTML = hm(d);
+    $('date').innerHTML = JOURS[d.getDay()] + ' ' + d.getDate() + ' ' + MOIS[d.getMonth()];
+  }
+
+  /* ---------- météo */
+  function renderWeather(w) {
+    if (!w || w.erreur) {
+      $('w-desc').innerHTML = 'Météo indisponible';
+      $('w-meta').innerHTML = esc(w && w.erreur);
+      return;
+    }
+    $('w-city').innerHTML = esc(w.ville);
+    $('w-icon').innerHTML = icon(w.icone);
+    $('w-temp').innerHTML = w.temp + '<sup>°</sup>';
+    $('w-desc').innerHTML = esc(w.libelle);
+    $('w-meta').innerHTML = 'min ' + w.min + '° · max ' + w.max + '° · ressenti ' + w.ressenti + '°<br>' +
+      'pluie ' + (w.pluie == null ? '–' : w.pluie) + ' % · vent ' + w.vent + ' km/h · ' +
+      '☼ ' + w.lever + ' – ' + w.coucher;
+    var h = '';
+    for (var i = 0; i < w.jours.length && i < 3; i++) {
+      var j = w.jours[i];
+      h += '<div class="day"><div class="d">' + esc(j.jour) + '</div>' + icon(j.icone) +
+        '<div class="t serif">' + j.max + '° <span>' + j.min + '°</span></div></div>';
+    }
+    $('w-days').innerHTML = h;
+  }
+
+  /* ---------- usage */
+  function resetText(ms) {
+    if (!ms) return '';
+    var r = new Date(ms), n = now();
+    var mins = Math.max(0, Math.round((ms - n.getTime()) / 60000));
+    var when;
+    if (r.toDateString() === n.toDateString()) when = 'à ' + hm(r);
+    else if (mins < 7 * 1440) when = JOURS[r.getDay()] + ' ' + hm(r);
+    else when = r.getDate() + ' ' + MOIS[r.getMonth()];
+    var dur = mins < 60 ? mins + ' min' : Math.floor(mins / 60) + ' h ' + pad(mins % 60);
+    if (mins >= 1440) dur = Math.floor(mins / 1440) + ' j ' + Math.floor((mins % 1440) / 60) + ' h';
+    return 'Réinitialisation ' + when + ' · dans ' + dur;
+  }
+  function fmtTokens(n) {
+    if (n >= 1e9) return (n / 1e9).toFixed(1).replace('.', ',') + ' G';
+    if (n >= 1e6) return (n / 1e6).toFixed(1).replace('.', ',') + ' M';
+    if (n >= 1e3) return Math.round(n / 1e3) + ' k';
+    return '' + n;
+  }
+  // Repère « rythme » : où l'on devrait être si l'usage était régulier sur la fenêtre.
+  function paceMark(g) {
+    if (!g.reset) return '';
+    var span = g.cle === 'five_hour' ? 5 * 3600000 : 7 * 86400000;
+    var left = g.reset - now().getTime();
+    if (left <= 0 || left > span) return '';
+    var p = (1 - left / span) * 100;
+    return '<b style="left:' + p.toFixed(1) + '%"></b>';
+  }
+
+  function renderUsage(u) {
+    var body = $('usage-body');
+    if (!u || u.erreur) {
+      body.innerHTML = '<div class="note">Usage indisponible : ' + esc(u && u.erreur) + '</div>';
+      return;
+    }
+    $('usage-plan').innerHTML = u.plan ? esc('Plan ' + u.plan) : '';
+    var h = '';
+    if (u.source === 'oauth') {
+      h += '<div class="row gauges">';
+      for (var i = 0; i < u.jauges.length && i < 3; i++) {
+        var g = u.jauges[i];
+        h += '<div class="g"><div class="name serif">' + esc(g.libelle) + '</div>' +
+          '<div class="pct serif">' + Math.round(g.pct) + '<small> %</small></div>' +
+          '<div class="bar"><i style="width:' + g.pct.toFixed(1) + '%"></i>' + paceMark(g) + '</div>' +
+          '<div class="reset">' + resetText(g.reset) + '</div></div>';
+      }
+      h += '</div>';
+      h += '<div class="note">Part utilisée des limites de l\'abonnement (claude.ai, applis et Claude Code confondus). ' +
+        'Le trait pointillé indique le rythme régulier.</div>';
+    } else if (u.source === 'logs') {
+      var L = u.local || {}, b = L.bloc_actif;
+      h += '<div class="row gauges"><div class="g local">';
+      if (b) {
+        h += '<span class="big serif">' + fmtTokens(b.tokens) + '</span>jetons dans la fenêtre de 5 h<br>' +
+          '<span class="reset">' + b.messages + ' réponses · ' + resetText(b.fin) + '</span>';
+      } else {
+        h += '<span class="big serif">—</span>aucune fenêtre de 5 h en cours';
+      }
+      h += '</div><div class="g local"><span class="big serif">' + fmtTokens(L.tokens_7j || 0) +
+        '</span>jetons sur 7 jours<br><span class="reset">' + (L.messages_7j || 0) + ' réponses</span></div></div>';
+      h += '<div class="note">Estimation depuis les journaux de Claude Code sur cet ordinateur seulement ' +
+        '(les conversations claude.ai n\'y figurent pas, et Anthropic ne publie pas la limite en jetons).' +
+        (u.avertissement ? '<br>Jauges officielles indisponibles : ' + esc(u.avertissement) : '') + '</div>';
+    } else {
+      h = '<div class="note">Suivi de l\'usage désactivé.</div>';
+    }
+    body.innerHTML = h;
+  }
+
+  /* ---------- données */
+  function load() {
+    var x = new XMLHttpRequest();
+    x.open('GET', '/api/data?t=' + new Date().getTime(), true);
+    x.timeout = 20000;
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      if (x.status === 200) {
+        try {
+          var d = JSON.parse(x.responseText);
+          if (d.maintenant) offset = d.maintenant - new Date().getTime();
+          lastMinute = -1; tick();
+          renderWeather(d.meteo);
+          renderUsage(d.usage);
+          lastOk = now().getTime();
+          $('updated').innerHTML = 'mis à jour à ' + hm(now());
+        } catch (e) {
+          $('updated').innerHTML = 'erreur de lecture';
+        }
+      } else if (lastOk) {
+        $('updated').innerHTML = 'hors ligne · dernière mise à jour ' + hm(new Date(lastOk));
+      } else {
+        $('updated').innerHTML = 'serveur injoignable';
+      }
+    };
+    x.send();
+  }
+
+  tick();
+  load();
+  setInterval(tick, 1000);
+  setInterval(load, 60000);
+  // recharge complète toutes les 6 h (prend en compte une mise à jour de la page)
+  setTimeout(function () { location.reload(); }, 6 * 3600000);
+})();
+</script>
+</body>
+</html>
