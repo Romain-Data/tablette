@@ -236,9 +236,43 @@ Les heures suivent l'horloge du serveur. Après une modification de
 `config.json` : `sudo systemctl restart tablette` (la tablette se recharge
 seule dans la minute).
 
+## Alertes de la machine
+
+En bas de l'écran, **un bandeau noir « ALERTE PI »** apparaît seulement en
+cas de problème, et disparaît tout seul quand il est réglé. Sinon, le pied de
+page affiche **« PI · OK »**. La nuit, une ligne discrète sous l'heure signale
+les alertes. Vérification toutes les 2 min (`alertes_cache_min`).
+
+**Vérifications locales** (sans clé ni Internet ; ignorées si la machine ne
+les permet pas, sur un Mac par exemple) :
+
+| Quoi | Alerte si | Réglage |
+|---|---|---|
+| Disques | plein à 90 % ou plus, absent ou non monté | `alerte_disques`, `alerte_disque_pct` |
+| Température | 75 °C ou plus | `alerte_temp_c` |
+| Sauvegarde | dernière exécution du service en échec, ou plus vieille que 26 h | `alerte_sauvegarde_service`, `alerte_sauvegarde_max_h` |
+
+**healthchecks.io** (facultatif) : l'état de tous les checks du projet.
+
+1. healthchecks.io → le projet → *Settings* → *API Access* → créer une clé
+   **en lecture seule** (*read-only*). Elle ne permet ni de modifier les
+   checks, ni de les pinger.
+2. Sur le serveur, dans `config.json` : `"healthchecks_api_key": "…"`, puis
+   `sudo systemctl restart tablette`.
+
+Un check **en panne** (`down`) donne une alerte. Un check **en retard**
+(`grace`), ou dont le nom contient un morceau de `alerte_info` (par défaut
+« nouvelles images », rouge par conception jusqu'au rituel), n'apparaît que
+discrètement dans le pied de page. Clé refusée ou Internet coupé : mention
+« healthchecks injoignable » dans le pied de page, et une ligne dans le
+journal (`journalctl -u tablette | grep alertes`).
+
+Les noms des checks sont visibles par toute personne du réseau local qui
+ouvre la page. `"alertes_actives": false` désactive tout.
+
 ## Rappel mensuel
 
-Un bandeau noir en bas de l'écran rappelle une tâche du mois, par défaut le
+Un bandeau à contour noir en bas de l'écran rappelle une tâche du mois, par défaut le
 **rituel des mises à jour du Pi**, à partir du **premier samedi du mois**.
 Il reste affiché jusqu'à ce qu'on le **touche deux fois** : le premier toucher
 affiche « toucher encore pour confirmer » pendant 5 s, le second le masque
