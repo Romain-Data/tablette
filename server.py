@@ -678,10 +678,46 @@ def fetch_agenda():
         text = r.read().decode("utf-8", errors="replace")
     if "BEGIN:VCALENDAR" not in text[:4096]:
         raise ValueError("le lien ne renvoie pas un calendrier ICS")
-    return {"evenements": agenda_items(text, dt.datetime.now(dt.timezone.utc)),
-            "recu": int(time.time() * 1000)}
+    items = agenda_items(text, dt.datetime.now(dt.timezone.utc))
+    log_agenda_stats(text, items)
+    return {"evenements": items, "recu": int(time.time() * 1000)}
+
+
+AGENDA_STATS = {"dernier": None}
+
+
+def log_agenda_stats(text, items):
+    """Résumé chiffré du flux dans le journal, pour le dépannage : jamais de titre, de lieu ni de date.
+
+    Écrit seulement quand le résumé change (une lecture toutes les 10 min ne doit pas user la carte SD).
+    """
+    events = parse_ics(text)
+    formes = {}
+    for ev in events:
+        p, v = ev.get("DTSTART", ({}, ""))
+        f = ("journée" if p.get("VALUE", "").upper() == "DATE" or len(v.strip()) == 8 else
+             "UTC" if v.strip().endswith("Z") else "TZID" if p.get("TZID") else "flottante")
+        formes[f] = formes.get(f, 0) + 1
+    resume = "%d événement(s) dans le flux (%d récurrent(s), %d modifié(s) ; dates : %s) → %d aujourd'hui/demain" % (
+        len(events), sum(1 for e in events if "RRULE" in e), sum(1 for e in events if "RECURRENCE-ID" in e),
+        ", ".join("%s %d" % kv for kv in sorted(formes.items())) or "aucune", len(items))
+    if resume != AGENDA_STATS["dernier"]:
+        AGENDA_STATS["dernier"] = resume
+        sys.stderr.write("[agenda] %s\n" % resume)
 
 # ---------------------------------------------------------------- HTTP
+
+DEMARRAGE = int(time.time())
+
+
+def page_version():
+    """Change quand la page (git pull) ou le serveur (redémarrage) change : la tablette se recharge alors."""
+    try:
+        st = os.stat(os.path.join(STATIC, "index.html"))
+        return "%d-%d-%d" % (DEMARRAGE, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return str(DEMARRAGE)
+
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -701,6 +737,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/data":
             payload = {
                 "maintenant": int(time.time() * 1000),
+                "version": page_version(),
                 "meteo": CACHE.get("meteo", CFG["meteo_cache_min"] * 60, fetch_weather),
                 "usage": CACHE.get("usage", CFG["usage_cache_min"] * 60, fetch_usage),
             }

@@ -140,6 +140,7 @@ body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'ag
   var offset = 0;          // décalage horloge tablette / serveur
   var lastMinute = -1;
   var lastOk = 0;
+  var version = null;      // version de la page côté serveur : si elle change, on recharge
 
   function $(id) { return document.getElementById(id); }
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
@@ -333,6 +334,11 @@ body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'ag
       if (x.status === 200) {
         try {
           var d = JSON.parse(x.responseText);
+          if (d.version) {
+            // nouveau code déployé (git pull ou redémarrage du service) : recharger la page
+            if (version && d.version !== version) { location.reload(true); return; }
+            version = d.version;
+          }
           if (d.maintenant) offset = d.maintenant - new Date().getTime();
           lastMinute = -1; tick();
           renderWeather(d.meteo);
