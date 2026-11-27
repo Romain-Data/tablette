@@ -1,0 +1,31 @@
+# Service systemd du tableau de bord (Raspberry Pi / Linux).
+# Installé par deploy/install-pi.sh, qui remplace @USER@ et @DIR@.
+[Unit]
+Description=Tablette : tableau de bord papier (heure, météo, usage Claude)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@DIR@
+ExecStart=/usr/bin/python3 -u @DIR@/server.py
+Restart=on-failure
+RestartSec=10
+
+# Rester discret à côté des autres projets du Pi
+Nice=10
+CPUQuota=15%
+MemoryMax=80M
+IOSchedulingClass=idle
+
+# Durcissement : le service ne peut écrire que dans ~/.claude
+# (pour enregistrer le jeton renouvelé)
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@HOME@/.claude
+
+[Install]
+WantedBy=multi-user.target

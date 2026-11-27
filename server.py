@@ -21,6 +21,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,6 +37,12 @@ DEFAULT_CONFIG = {
     "source_usage": "auto",    # auto | oauth | logs | aucune
     "meteo_cache_min": 15,
     "usage_cache_min": 3,
+    # Raspberry Pi / Linux : identifiants Claude Code dans un fichier.
+    "fichier_identifiants": None,   # défaut : ~/.claude/.credentials.json
+    "renouveler_jeton": True,       # renouvelle le jeton expiré (fichier uniquement, jamais le trousseau macOS)
+    "oauth_token_url": "https://console.anthropic.com/v1/oauth/token",
+    "oauth_client_id": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+    "oauth_usage_url": "https://api.anthropic.com/api/oauth/usage",
 }
 
 
@@ -153,31 +160,79 @@ def claude_dirs():
     return [os.path.join(home, ".claude"), os.path.join(home, ".config", "claude")]
 
 
-def read_oauth_token():
-    """Jeton OAuth enregistré par Claude Code (lecture seule, jamais modifié)."""
-    raw = None
-    if sys.platform == "darwin":
+TOKEN_LOCK = threading.Lock()
+
+
+def credentials_file():
+    if CFG.get("fichier_identifiants"):
+        return os.path.expanduser(CFG["fichier_identifiants"])
+    for d in claude_dirs():
+        p = os.path.join(d, ".credentials.json")
+        if os.path.exists(p):
+            return p
+    return None
+
+
+def refresh_token(path, data):
+    """Renouvelle le jeton avec le refresh token et réécrit le fichier (Linux / Pi).
+
+    Mécanisme non documenté, identique à celui de Claude Code. Le refresh token
+    change à chaque renouvellement : ce fichier ne doit pas être partagé avec
+    une autre machine (sinon l'autre copie est déconnectée).
+    """
+    o = data["claudeAiOauth"]
+    if not o.get("refreshToken"):
+        raise RuntimeError("jeton expiré et aucun refresh token")
+    body = json.dumps({"grant_type": "refresh_token", "refresh_token": o["refreshToken"],
+                       "client_id": CFG["oauth_client_id"]}).encode("utf-8")
+    req = urllib.request.Request(CFG["oauth_token_url"], data=body, method="POST",
+                                 headers={"Content-Type": "application/json", "User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        t = json.loads(r.read().decode("utf-8"))
+    o["accessToken"] = t["access_token"]
+    if t.get("refresh_token"):
+        o["refreshToken"] = t["refresh_token"]
+    if t.get("expires_in"):
+        o["expiresAt"] = int((time.time() + int(t["expires_in"])) * 1000)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+    sys.stderr.write("[usage] jeton renouvelé\n")
+    return o
+
+
+def read_oauth_token(force_refresh=False):
+    """Jeton OAuth de Claude Code : trousseau macOS (lecture seule) ou fichier."""
+    if sys.platform == "darwin" and not CFG.get("fichier_identifiants"):
         try:
             raw = subprocess.check_output(
                 ["security", "find-generic-password", "-s", "Claude Code-credentials", "-w"],
                 stderr=subprocess.DEVNULL, timeout=10).decode("utf-8")
-        except Exception:
-            raw = None
-    if not raw:
-        for d in claude_dirs():
-            p = os.path.join(d, ".credentials.json")
-            if os.path.exists(p):
-                with open(p, encoding="utf-8") as f:
-                    raw = f.read()
-                break
-    if not raw:
+            o = json.loads(raw).get("claudeAiOauth") or {}
+            if o.get("accessToken"):
+                if o.get("expiresAt") and o["expiresAt"] / 1000.0 < time.time():
+                    raise RuntimeError("jeton expiré (il se renouvelle dès que Claude Code est utilisé)")
+                return o["accessToken"], o.get("subscriptionType")
+        except (subprocess.SubprocessError, OSError, ValueError):
+            pass
+    path = credentials_file()
+    if not path or not os.path.exists(path):
         raise RuntimeError("aucun identifiant Claude Code trouvé (lancez « claude » puis /login)")
-    o = json.loads(raw).get("claudeAiOauth") or {}
-    if not o.get("accessToken"):
-        raise RuntimeError("jeton OAuth absent")
-    if o.get("expiresAt") and o["expiresAt"] / 1000.0 < time.time():
-        raise RuntimeError("jeton expiré (il se renouvelle dès que Claude Code est utilisé)")
-    return o["accessToken"], o.get("subscriptionType")
+    with TOKEN_LOCK:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        o = data.get("claudeAiOauth") or {}
+        if not o.get("accessToken"):
+            raise RuntimeError("jeton OAuth absent")
+        # renouvelle 5 min avant l'échéance
+        expired = o.get("expiresAt") and o["expiresAt"] / 1000.0 < time.time() + 300
+        if expired or force_refresh:
+            if not CFG.get("renouveler_jeton"):
+                raise RuntimeError("jeton expiré (renouvellement désactivé)")
+            o = refresh_token(path, data)
+        return o["accessToken"], o.get("subscriptionType")
 
 
 LIBELLES = {"five_hour": "Session · 5 h", "seven_day": "Semaine · tous modèles",
@@ -196,11 +251,20 @@ def iso_to_ms(s):
 
 def fetch_oauth_usage():
     token, plan = read_oauth_token()
-    d = http_json("https://api.anthropic.com/api/oauth/usage", headers={
-        "Authorization": "Bearer " + token,
-        "anthropic-beta": "oauth-2025-04-20",
-        "Content-Type": "application/json",
-    })
+
+    def call(tok):
+        return http_json(CFG["oauth_usage_url"], headers={
+            "Authorization": "Bearer " + tok,
+            "anthropic-beta": "oauth-2025-04-20",
+            "Content-Type": "application/json",
+        })
+    try:
+        d = call(token)
+    except urllib.error.HTTPError as e:
+        if e.code != 401 or (sys.platform == "darwin" and not CFG.get("fichier_identifiants")):
+            raise
+        token, plan = read_oauth_token(force_refresh=True)  # jeton révoqué avant l'échéance
+        d = call(token)
     jauges = []
     order = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"]
     keys = order + sorted(k for k in d if k not in order)
@@ -257,6 +321,8 @@ def tokens(u):
 
 
 def fetch_log_usage():
+    if not any(os.path.isdir(os.path.join(d, "projects")) for d in claude_dirs()):
+        raise RuntimeError("aucun journal Claude Code sur cette machine")
     now = int(time.time() * 1000)
     entries = read_log_entries(now - 7 * 86400 * 1000)
     # Blocs de 5 h façon ccusage : début arrondi à l'heure, nouveau bloc après 5 h.
@@ -291,7 +357,10 @@ def fetch_usage():
             if mode == "oauth":
                 raise
             sys.stderr.write("[usage] jauges indisponibles, repli sur les journaux : %s\n" % e)
-            res = fetch_log_usage()
+            try:
+                res = fetch_log_usage()
+            except Exception as e2:
+                raise RuntimeError("%s ; %s" % (e, e2))
             res["avertissement"] = str(e)
             return res
     return fetch_log_usage()
