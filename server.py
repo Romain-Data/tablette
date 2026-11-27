@@ -749,9 +749,10 @@ def local_alerts():
             out.append(alerte("alerte", "%s non monté" % path))
             continue
         st = os.statvfs(path)
-        total = st.f_blocks * st.f_frsize
-        if total:
-            pct = 100.0 * (st.f_blocks - st.f_bfree) * st.f_frsize / total
+        used = st.f_blocks - st.f_bfree
+        if used + st.f_bavail:
+            # même calcul que « df » (l'espace réservé à root ne compte pas comme disponible)
+            pct = 100.0 * used / (used + st.f_bavail)
             if pct >= seuil:
                 out.append(alerte("alerte", "disque %s plein à %d %%" % (path, round(pct))))
     try:
