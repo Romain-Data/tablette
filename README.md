@@ -60,11 +60,27 @@ requêtes (une par minute depuis la tablette ; météo et usage mis en cache 15 
 3 min). Le service est plafonné à 80 Mo et 15 % d'un cœur, en priorité basse,
 et ne peut écrire que dans `~/.claude`.
 
-**1. Récupérer le code** (dépôt privé : `gh auth login` d'abord, ou copiez le
-dossier avec `scp -r`) :
+**1. Récupérer le code.** Le dépôt est privé : le Pi y accède par une **clé de
+déploiement**, limitée à ce dépôt (pas d'accès au reste du compte GitHub).
+Une seule fois, sur le Pi :
 
 ```bash
-git clone https://github.com/Romain-Data/tablette.git ~/tablette
+ssh-keygen -t ed25519 -f ~/.ssh/github_tablette -N "" -C "pi-tablette"
+printf 'Host github.com\n  IdentityFile ~/.ssh/github_tablette\n  IdentitiesOnly yes\n' >> ~/.ssh/config
+```
+
+Puis, depuis le Mac (`--allow-write` permet aussi de pousser depuis le Pi ;
+sans lui, l'accès est en lecture seule) :
+
+```bash
+ssh pi cat .ssh/github_tablette.pub | gh repo deploy-key add - --repo Romain-Data/tablette --title "Raspberry Pi" --allow-write
+```
+
+Test sur le Pi : `ssh -T git@github.com` doit répondre « Hi
+Romain-Data/tablette! ». Ensuite :
+
+```bash
+git clone git@github.com:Romain-Data/tablette.git ~/tablette
 cd ~/tablette
 cp config.example.json config.json
 sed -i 's/"port": 8080/"port": 8090/' config.json
@@ -131,6 +147,20 @@ dans votre box (bail DHCP statique).
 **Si la carte affiche « jeton expiré » ou une erreur 401**, la connexion du Pi
 a été révoquée (déconnexion depuis claude.ai, changement de mot de passe…).
 Refaites l'étape 2, puis `sudo systemctl restart tablette`.
+
+### Mettre à jour le Pi
+
+```bash
+cd ~/tablette && git pull && sudo systemctl restart tablette
+```
+
+`config.json` n'est pas suivi par git : vos réglages (port 8090, ville)
+survivent aux mises à jour. Si `deploy/tablette.service` a changé, relancez
+`./deploy/install-pi.sh` au lieu du simple redémarrage.
+
+Pour couper l'accès GitHub du Pi : `gh repo deploy-key list --repo
+Romain-Data/tablette`, puis `gh repo deploy-key delete <id> --repo
+Romain-Data/tablette`.
 
 ## Installation sur le Mac (alternative)
 
