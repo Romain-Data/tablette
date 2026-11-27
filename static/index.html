@@ -355,7 +355,9 @@ body.avec-rappel #foot { display: none; }
     }
     var n = now(), t = n.getTime();
     var portrait = window.innerHeight > window.innerWidth;
-    var max = portrait ? 9 : 5;                  // lignes disponibles sous l'horloge (mesuré en 1280×800)
+    // Lignes disponibles sous l'horloge. Paysage 1280×800 = format de référence ; en portrait,
+    // 8 lignes laissent ~35 px avant le bandeau de rappel / le pied de page (9 n'en laissaient que 4).
+    var max = portrait ? 8 : 5;
     var days = [{ nom: null, d0: dayStart(n, 0), d1: dayStart(n, 1) },
                 { nom: 'Demain', d0: dayStart(n, 1), d1: dayStart(n, 2) }];
     var lines = [], hidden = 0;
