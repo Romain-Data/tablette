@@ -236,6 +236,20 @@ Les heures suivent l'horloge du serveur. Après une modification de
 `config.json` : `sudo systemctl restart tablette` (la tablette se recharge
 seule dans la minute).
 
+## Rappel mensuel
+
+Un bandeau noir en bas de l'écran rappelle une tâche du mois, par défaut le
+**rituel des mises à jour du Pi**, à partir du **premier samedi du mois**.
+Il reste affiché jusqu'à ce qu'on le **touche deux fois** : le premier toucher
+affiche « toucher encore pour confirmer » pendant 5 s, le second le masque
+jusqu'au mois suivant.
+
+* `"rappel_texte"` : le texte ; `"rappel_jour"` : le jour de départ, au format
+  des agendas (`1SA` = 1er samedi, `2MO` = 2e lundi, `-1FR` = dernier
+  vendredi). L'un des deux à `null` : pas de bandeau.
+* « Fait » est mémorisé **sur la tablette** (stockage du navigateur), pas sur
+  le serveur. Si ce stockage est effacé, le bandeau du mois réapparaît.
+
 ## Sur la tablette
 
 1. Ouvrir `http://<ip-du-serveur>:<port>` dans le navigateur (8090 sur le

@@ -12,5 +12,7 @@
   "nuit_debut": "21:00",
   "nuit_fin": "09:00",
   "nuit_luminosite": 5,
-  "jour_luminosite": null
+  "jour_luminosite": null,
+  "rappel_texte": "Rituel mensuel des mises à jour du Pi",
+  "rappel_jour": "1SA"
 }

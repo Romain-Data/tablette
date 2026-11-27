@@ -84,12 +84,20 @@ body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'ag
 #n-clock { font-size: 240px; line-height: 1; letter-spacing: -6px; color: #4a4a47; }
 #n-date { font-size: 24px; letter-spacing: 1px; color: #3a3a38; margin-top: 22px; }
 
+/* ---- rappel mensuel : bandeau noir en bas, à la place du pied de page */
+#rappel { display: none; position: absolute; left: 56px; right: 56px; bottom: 12px; height: 38px;
+          line-height: 38px; padding: 0 16px; background: #161616; color: #efeee9; font-size: 18px;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+#rappel span { float: right; font-size: 14px; letter-spacing: 1px; color: #b8b7b1; }
+body.avec-rappel #foot { display: none; }
+
 #foot { position: absolute; left: 56px; right: 56px; bottom: 22px; font-size: 13px; color: #8a8a86; letter-spacing: 1px; }
 #foot span { float: right; }
 
 /* ---- portrait (tablette tenue debout) */
 @media (orientation: portrait) {
   #page { padding: 40px 44px; }
+  #rappel { left: 44px; right: 44px; bottom: 8px; }
   #col-time, #col-weather { display: block; width: auto; border-left: 0; padding: 0; }
   #col-weather { border-top: 1px solid #8a8a86; margin-top: 30px; padding-top: 24px; }
   #clock, body.avec-agenda #clock { font-size: 190px; }
@@ -101,6 +109,7 @@ body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'ag
 /* écrans plus petits que la SM-T560 (1280×800) */
 @media (max-height: 700px) and (orientation: landscape) {
   #page { padding: 26px 36px; }
+  #rappel { left: 36px; right: 36px; }
   #clock, body.avec-agenda #clock { font-size: 150px; letter-spacing: -4px; }
   .ev { font-size: 18px; }
   #w-temp { font-size: 70px; }
@@ -138,6 +147,7 @@ body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'ag
   </div>
 
   <div id="foot">TABLETTE<span id="updated"></span></div>
+  <div id="rappel"></div>
 </div>
 
 <div id="nuit"><div id="n-wrap"><div id="n-clock" class="serif">--:--</div><div id="n-date" class="serif"></div></div></div>
@@ -153,6 +163,10 @@ body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'ag
   var version = null;      // version de la page côté serveur : si elle change, on recharge
 
   function $(id) { return document.getElementById(id); }
+  function bodyClass(name, on) {      // ajoute / retire une classe sans toucher aux autres
+    var c = (' ' + document.body.className + ' ').replace(' ' + name + ' ', ' ');
+    document.body.className = (on ? c + name : c).replace(/^\s+|\s+$/g, '').replace(/\s+/g, ' ');
+  }
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
   function now() { return new Date(new Date().getTime() + offset); }
   function hm(d) { return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
@@ -332,9 +346,9 @@ body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'ag
 
   function renderAgenda(a) {
     var box = $('agenda');
-    if (!a) { box.style.display = 'none'; document.body.className = ''; return; }
+    if (!a) { box.style.display = 'none'; bodyClass('avec-agenda', false); return; }
     box.style.display = 'block';
-    document.body.className = 'avec-agenda';
+    bodyClass('avec-agenda', true);
     if (a.erreur) {
       $('agenda-list').innerHTML = '<div class="ev-note">Agenda indisponible : ' + esc(a.erreur) + '</div>';
       return;
@@ -384,6 +398,33 @@ body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'ag
     $('agenda-list').innerHTML = lines.join('');
   }
 
+  /* ---------- rappel mensuel
+     Affiché à partir de rappel.debut (ex. 1er samedi du mois) jusqu'à ce qu'on le touche deux fois :
+     le premier toucher demande confirmation, le second mémorise le mois (rappel.cle) sur la tablette. */
+  var rappelCfg = null, rappelConfirme = 0;
+
+  function renderRappel() {
+    var r = rappelCfg, el = $('rappel');
+    var show = !!r && now().getTime() >= r.debut && memo('rappel_fait') !== r.cle;
+    bodyClass('avec-rappel', show);
+    el.style.display = show ? 'block' : 'none';
+    if (!show) return;
+    var attente = now().getTime() < rappelConfirme;
+    el.innerHTML = '<b>RAPPEL</b> · ' + esc(r.texte) +
+      '<span>' + (attente ? 'TOUCHER ENCORE POUR CONFIRMER' : 'TOUCHER UNE FOIS FAIT') + '</span>';
+  }
+  $('rappel').onclick = function () {
+    if (!rappelCfg) return;
+    if (now().getTime() < rappelConfirme) {          // deuxième toucher dans les 5 s : c'est fait
+      memo('rappel_fait', rappelCfg.cle);
+      rappelConfirme = 0;
+    } else {
+      rappelConfirme = now().getTime() + 5000;
+      setTimeout(renderRappel, 5100);                // sans confirmation, le bandeau redevient normal
+    }
+    renderRappel();
+  };
+
   /* ---------- données */
   function load() {
     var x = new XMLHttpRequest();
@@ -409,6 +450,8 @@ body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'ag
           renderWeather(d.meteo);
           renderUsage(d.usage);
           renderAgenda(d.agenda);
+          rappelCfg = d.rappel || null;
+          renderRappel();
           lastOk = now().getTime();
           $('updated').innerHTML = 'mis à jour à ' + hm(now());
         } catch (e) {
