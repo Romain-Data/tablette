@@ -214,6 +214,28 @@ puis le copier dans `~/Library/LaunchAgents/` et lancer
 `launchctl load ~/Library/LaunchAgents/fr.tablette.dashboard.plist`. Le Mac
 doit rester allumé et hors veille pour que la tablette se mette à jour.
 
+## Mode nuit
+
+De 21 h à 9 h (`"nuit_debut"`, `"nuit_fin"` dans `config.json` ; `null` pour
+désactiver), la page devient noire avec l'heure seule, en gris sombre.
+**Toucher l'écran** affiche le tableau de bord complet pendant 1 minute.
+
+Une page web ne peut pas baisser le **rétroéclairage** : un écran LCD qui
+affiche du noir éclaire encore un peu. Pour vraiment assombrir, la page
+utilise l'interface JavaScript de **Fully Kiosk** quand elle est disponible :
+
+* Fully → Réglages → *Advanced Web Settings* → **Enable JavaScript Interface**
+  (fonction de la version Plus de Fully, selon les versions).
+* La nuit, la luminosité passe à `"nuit_luminosite"` (0-255, défaut 5). Celle
+  d'avant est mémorisée et rétablie le matin, même si la page a été rechargée
+  entre-temps. Pour imposer une valeur de jour fixe : `"jour_luminosite"`.
+* Sans cette option (ou dans un navigateur ordinaire), seul l'affichage
+  change ; tout le reste fonctionne.
+
+Les heures suivent l'horloge du serveur. Après une modification de
+`config.json` : `sudo systemctl restart tablette` (la tablette se recharge
+seule dans la minute).
+
 ## Sur la tablette
 
 1. Ouvrir `http://<ip-du-serveur>:<port>` dans le navigateur (8090 sur le
