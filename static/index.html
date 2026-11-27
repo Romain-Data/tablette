@@ -84,20 +84,40 @@ body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'ag
 #n-clock { font-size: 240px; line-height: 1; letter-spacing: -6px; color: #4a4a47; }
 #n-date { font-size: 24px; letter-spacing: 1px; color: #3a3a38; margin-top: 22px; }
 
-/* ---- rappel mensuel : bandeau noir en bas, à la place du pied de page */
-#rappel { display: none; position: absolute; left: 56px; right: 56px; bottom: 12px; height: 38px;
-          line-height: 38px; padding: 0 16px; background: #161616; color: #efeee9; font-size: 18px;
-          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
-#rappel span { float: right; font-size: 14px; letter-spacing: 1px; color: #b8b7b1; }
-body.avec-rappel #foot { display: none; }
+/* ---- bandeaux en bas, à la place du pied de page :
+        alerte de la machine = noir plein ; rappel mensuel = contour noir. Les deux s'empilent. */
+.bandeau { display: none; position: absolute; left: 56px; right: 56px; bottom: 12px; height: 38px;
+           line-height: 38px; padding: 0 16px; font-size: 18px; box-sizing: border-box;
+           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bandeau span { float: right; font-size: 14px; letter-spacing: 1px; }
+#rappel { background: #efeee9; color: #161616; border: 2px solid #161616; line-height: 34px; cursor: pointer; }
+#rappel span { color: #55554f; }
+#alerte { background: #161616; color: #efeee9; }
+#alerte span { color: #b8b7b1; }
+body.avec-rappel #foot, body.avec-alerte #foot { display: none; }
+body.avec-rappel #alerte { bottom: 58px; }
+body.avec-alerte #usage .explic { display: none; }
+/* deux bandeaux : jauges Claude plus compactes pour garder l'écran lisible */
+body.avec-rappel.avec-alerte #usage { margin-top: 22px; }
+body.avec-rappel.avec-alerte #usage-head { margin: 12px 0 10px; }
+body.avec-rappel.avec-alerte .g .name { font-size: 16px; margin-bottom: 4px; }
+body.avec-rappel.avec-alerte .g .pct, body.avec-rappel.avec-alerte .local .big { font-size: 42px; }
+body.avec-rappel.avec-alerte .g .pct small { font-size: 20px; }
+body.avec-rappel.avec-alerte .bar { height: 12px; margin: 8px 0 6px; }
+#n-alerte { font-size: 18px; color: #5a5a57; margin-top: 26px; letter-spacing: 0.5px; }
 
-#foot { position: absolute; left: 56px; right: 56px; bottom: 22px; font-size: 13px; color: #8a8a86; letter-spacing: 1px; }
+#foot { position: absolute; left: 56px; right: 56px; bottom: 22px; font-size: 13px; color: #8a8a86; letter-spacing: 1px;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#foot #updated { margin-left: 24px; }
 #foot span { float: right; }
+#foot .etat { float: none; }
 
 /* ---- portrait (tablette tenue debout) */
 @media (orientation: portrait) {
   #page { padding: 40px 44px; }
-  #rappel { left: 44px; right: 44px; bottom: 8px; }
+  .bandeau { left: 44px; right: 44px; }
+  #rappel { bottom: 8px; }
+  body.avec-rappel #alerte { bottom: 54px; }
   #col-time, #col-weather { display: block; width: auto; border-left: 0; padding: 0; }
   #col-weather { border-top: 1px solid #8a8a86; margin-top: 30px; padding-top: 24px; }
   #clock, body.avec-agenda #clock { font-size: 190px; }
@@ -109,7 +129,7 @@ body.avec-rappel #foot { display: none; }
 /* écrans plus petits que la SM-T560 (1280×800) */
 @media (max-height: 700px) and (orientation: landscape) {
   #page { padding: 26px 36px; }
-  #rappel { left: 36px; right: 36px; }
+  .bandeau { left: 36px; right: 36px; }
   #clock, body.avec-agenda #clock { font-size: 150px; letter-spacing: -4px; }
   .ev { font-size: 18px; }
   #w-temp { font-size: 70px; }
@@ -146,11 +166,12 @@ body.avec-rappel #foot { display: none; }
     <div id="usage-body"><div class="note">Chargement…</div></div>
   </div>
 
-  <div id="foot">TABLETTE<span id="updated"></span></div>
-  <div id="rappel"></div>
+  <div id="foot"><span id="updated"></span><span id="etat-machine" class="etat"><b>TABLETTE</b></span></div>
+  <div id="alerte" class="bandeau"></div>
+  <div id="rappel" class="bandeau"></div>
 </div>
 
-<div id="nuit"><div id="n-wrap"><div id="n-clock" class="serif">--:--</div><div id="n-date" class="serif"></div></div></div>
+<div id="nuit"><div id="n-wrap"><div id="n-clock" class="serif">--:--</div><div id="n-date" class="serif"></div><div id="n-alerte"></div></div></div>
 
 <script>
 (function () {
@@ -412,8 +433,8 @@ body.avec-rappel #foot { display: none; }
     el.style.display = show ? 'block' : 'none';
     if (!show) return;
     var attente = now().getTime() < rappelConfirme;
-    el.innerHTML = '<b>RAPPEL</b> · ' + esc(r.texte) +
-      '<span>' + (attente ? 'TOUCHER ENCORE POUR CONFIRMER' : 'TOUCHER UNE FOIS FAIT') + '</span>';
+    el.innerHTML = '<span>' + (attente ? 'TOUCHER ENCORE POUR CONFIRMER' : 'TOUCHER UNE FOIS FAIT') +
+      '</span><b>RAPPEL</b> · ' + esc(r.texte);
   }
   $('rappel').onclick = function () {
     if (!rappelCfg) return;
@@ -426,6 +447,33 @@ body.avec-rappel #foot { display: none; }
     }
     renderRappel();
   };
+
+  /* ---------- alertes de la machine (Pi)
+     Bandeau noir s'il y a au moins une « alerte » ; sinon voyant « PI · OK » dans le pied de page,
+     avec les « info » (checks rouges attendus, healthchecks injoignable). La nuit : une ligne discrète. */
+  function renderMachine(m) {
+    var el = $('alerte'), etat = $('etat-machine'), nuit = $('n-alerte');
+    if (!m) {                                         // surveillance désactivée
+      bodyClass('avec-alerte', false); el.style.display = 'none';
+      etat.innerHTML = '<b>TABLETTE</b>'; nuit.innerHTML = '';
+      return;
+    }
+    var alertes = [], infos = [];
+    for (var i = 0; i < m.alertes.length; i++) {
+      (m.alertes[i].niveau === 'alerte' ? alertes : infos).push(esc(m.alertes[i].texte));
+    }
+    var show = alertes.length > 0;
+    bodyClass('avec-alerte', show);
+    el.style.display = show ? 'block' : 'none';
+    if (show) {
+      // la mention de droite d'abord : un flottant placé après un long texte passerait à la ligne
+      el.innerHTML = '<span>' + (alertes.length > 1 ? alertes.length + ' ALERTES · ' : '') + 'VÉRIFIÉ À ' +
+        hm(new Date(m.verifie)) + '</span><b>ALERTE PI</b> · ' + alertes.join(' · ');
+    }
+    etat.innerHTML = show ? '<b>PI · ' + alertes.length + ' ALERTE' + (alertes.length > 1 ? 'S' : '') + '</b>'
+      : '<b>PI · OK</b>' + (infos.length ? ' · ' + infos.join(' · ') : '');
+    nuit.innerHTML = show ? (alertes.length > 1 ? alertes.length + ' alertes sur le Pi' : 'Alerte sur le Pi : ' + alertes[0]) : '';
+  }
 
   /* ---------- données */
   function load() {
@@ -452,6 +500,7 @@ body.avec-rappel #foot { display: none; }
           renderWeather(d.meteo);
           renderUsage(d.usage);
           renderAgenda(d.agenda);
+          renderMachine(d.machine);
           rappelCfg = d.rappel || null;
           renderRappel();
           lastOk = now().getTime();

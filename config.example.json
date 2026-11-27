@@ -14,5 +14,6 @@
   "nuit_luminosite": 5,
   "jour_luminosite": null,
   "rappel_texte": "Rituel mensuel des mises à jour du Pi",
-  "rappel_jour": "1SA"
+  "rappel_jour": "1SA",
+  "healthchecks_api_key": null
 }

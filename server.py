@@ -60,6 +60,19 @@ DEFAULT_CONFIG = {
     # vendredi…) jusqu'à ce qu'on le touche deux fois sur la tablette. null = désactivé.
     "rappel_texte": "Rituel mensuel des mises à jour du Pi",
     "rappel_jour": "1SA",
+    # Alertes de la machine (Raspberry Pi) : bandeau si problème, voyant dans le pied de page.
+    "alertes_actives": True,
+    "alertes_cache_min": 2,
+    "alerte_disques": ["/", "/media/nextclouddrive"],   # chemin absent ou non monté = alerte
+    "alerte_disque_pct": 90,
+    "alerte_temp_c": 75,
+    "alerte_sauvegarde_service": "restic-backup.service",   # null = pas de vérification
+    "alerte_sauvegarde_max_h": 26,
+    # healthchecks.io : clé API **en lecture seule** du projet (null = non utilisé)
+    "healthchecks_api_key": None,
+    "healthchecks_api_url": "https://healthchecks.io/api/v3/checks/",
+    # checks rouges « normaux » (signalés discrètement, sans bandeau) : morceaux de leur nom
+    "alerte_info": ["nouvelles images"],
 }
 
 
@@ -714,6 +727,107 @@ def log_agenda_stats(text, items):
         AGENDA_STATS["dernier"] = resume
         sys.stderr.write("[agenda] %s\n" % resume)
 
+# ---------------------------------------------------------------- alertes de la machine
+#
+# Deux sources : des vérifications locales (sans clé ni Internet) et, si une clé en lecture
+# seule est configurée, l'état des checks healthchecks.io. Chaque alerte a un niveau :
+# « alerte » (bandeau) ou « info » (seulement dans le pied de page).
+
+
+def alerte(niveau, texte):
+    return {"niveau": niveau, "texte": texte}
+
+
+def local_alerts():
+    out = []
+    seuil = CFG.get("alerte_disque_pct") or 90
+    for path in CFG.get("alerte_disques") or []:
+        if not os.path.exists(path):
+            out.append(alerte("alerte", "%s introuvable" % path))
+            continue
+        if path != "/" and not os.path.ismount(path):
+            out.append(alerte("alerte", "%s non monté" % path))
+            continue
+        st = os.statvfs(path)
+        used = st.f_blocks - st.f_bfree
+        if used + st.f_bavail:
+            # même calcul que « df » (l'espace réservé à root ne compte pas comme disponible)
+            pct = 100.0 * used / (used + st.f_bavail)
+            if pct >= seuil:
+                out.append(alerte("alerte", "disque %s plein à %d %%" % (path, round(pct))))
+    try:
+        with open("/sys/class/thermal/thermal_zone0/temp") as f:
+            temp = int(f.read().strip()) / 1000.0
+        if temp >= (CFG.get("alerte_temp_c") or 75):
+            out.append(alerte("alerte", "température %d °C" % round(temp)))
+    except (OSError, ValueError):
+        pass                                    # pas de capteur (Mac…)
+    svc = CFG.get("alerte_sauvegarde_service")
+    if svc:
+        out.extend(backup_alerts(svc))
+    return out
+
+
+def backup_alerts(svc):
+    try:
+        raw = subprocess.check_output(
+            ["systemctl", "show", svc, "-p", "Result", "-p", "ActiveState", "-p", "LoadState",
+             "-p", "ExecMainExitTimestamp", "--timestamp=unix"],
+            stderr=subprocess.DEVNULL, timeout=10).decode("utf-8")
+    except (OSError, subprocess.SubprocessError):
+        return []                               # pas de systemd (Mac…)
+    p = dict(l.split("=", 1) for l in raw.splitlines() if "=" in l)
+    if p.get("LoadState") == "not-found":
+        return [alerte("alerte", "service de sauvegarde %s introuvable" % svc)]
+    if p.get("ActiveState") in ("activating", "active"):
+        return []                               # sauvegarde en cours
+    if p.get("Result", "success") != "success":
+        return [alerte("alerte", "dernière sauvegarde en échec")]
+    ts = p.get("ExecMainExitTimestamp", "").lstrip("@")
+    max_h = CFG.get("alerte_sauvegarde_max_h") or 26
+    # Après un redémarrage, systemd ne connaît plus la dernière exécution (ts vide) : pas d'alerte,
+    # healthchecks « sauvegarde nocturne » couvre ce cas.
+    if ts.isdigit() and time.time() - int(ts) > max_h * 3600:
+        return [alerte("alerte", "pas de sauvegarde depuis %d h" % ((time.time() - int(ts)) // 3600))]
+    return []
+
+
+HC_ETATS = {"down": "en panne", "grace": "en retard"}
+HC_DERNIERE_ERREUR = [None]
+
+
+def healthchecks_alerts():
+    key = CFG.get("healthchecks_api_key")
+    if not key:
+        return []
+    try:
+        d = http_json(CFG["healthchecks_api_url"], headers={"X-Api-Key": key})
+    except Exception as e:   # sans recopier la clé ; Internet coupé = info, pas alerte
+        cause = ("HTTP %d" % e.code) if isinstance(e, urllib.error.HTTPError) else e.__class__.__name__
+        if cause != HC_DERNIERE_ERREUR[0]:      # une ligne par changement, pas toutes les 2 min
+            HC_DERNIERE_ERREUR[0] = cause
+            sys.stderr.write("[alertes] healthchecks injoignable : %s%s\n" % (
+                cause, " (clé API refusée ?)" if cause in ("HTTP 401", "HTTP 403") else ""))
+        return [alerte("info", "healthchecks injoignable (%s)" % cause)]
+    HC_DERNIERE_ERREUR[0] = None
+    info = [s.lower() for s in CFG.get("alerte_info") or []]
+    out = []
+    for c in d.get("checks", []):
+        etat = HC_ETATS.get(c.get("status"))
+        if not etat:
+            continue                            # up, new, paused, started
+        nom = c.get("name") or "check sans nom"
+        niveau = "info" if any(s in nom.lower() for s in info) or c.get("status") == "grace" else "alerte"
+        out.append(alerte(niveau, "%s : %s" % (nom, etat)))
+    return out
+
+
+def fetch_alerts():
+    items = local_alerts() + healthchecks_alerts()
+    items.sort(key=lambda a: a["niveau"] != "alerte")       # alertes d'abord
+    return {"alertes": items, "verifie": int(time.time() * 1000),
+            "healthchecks": bool(CFG.get("healthchecks_api_key"))}
+
 # ---------------------------------------------------------------- HTTP
 
 DEMARRAGE = int(time.time())
@@ -797,6 +911,8 @@ class Handler(BaseHTTPRequestHandler):
                 "version": page_version(),
                 "nuit": night_config(),
                 "rappel": reminder_config(),
+                "machine": (CACHE.get("alertes", CFG["alertes_cache_min"] * 60, fetch_alerts)
+                            if CFG.get("alertes_actives") else None),
                 "meteo": CACHE.get("meteo", CFG["meteo_cache_min"] * 60, fetch_weather),
                 "usage": CACHE.get("usage", CFG["usage_cache_min"] * 60, fetch_usage),
             }
