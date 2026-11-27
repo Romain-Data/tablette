@@ -10,13 +10,17 @@ Sert la page (static/index.html) et une seule route JSON : /api/data
                localement par Claude Code ;
              2) à défaut, estimation à partir des journaux locaux de Claude Code
                (~/.claude/projects/**/*.jsonl), comme le fait ccusage.
+  - agenda : (facultatif) flux ICS en lecture seule, par exemple le lien de
+             partage d'un calendrier Proton ; événements d'aujourd'hui et de demain.
 
 Python 3 uniquement, aucune dépendance. Lancer :  python3 server.py
 """
+import calendar
 import datetime as dt
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -43,6 +47,10 @@ DEFAULT_CONFIG = {
     "oauth_token_url": "https://console.anthropic.com/v1/oauth/token",
     "oauth_client_id": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
     "oauth_usage_url": "https://api.anthropic.com/api/oauth/usage",
+    # Agenda : lien ICS secret (il donne accès aux événements) ; null = pas d'agenda.
+    "agenda_ics_url": None,
+    "agenda_cache_min": 10,
+    "fuseau": "Europe/Paris",       # fuseau des événements sans fuseau et des journées entières
 }
 
 
@@ -365,7 +373,351 @@ def fetch_usage():
             return res
     return fetch_log_usage()
 
+# ---------------------------------------------------------------- agenda (flux ICS)
+#
+# Lecteur ICS minimal (RFC 5545), sans dépendance. Gère : lignes repliées, fuseaux
+# (TZID IANA, UTC, journées entières), DTEND/DURATION, RRULE courantes (DAILY,
+# WEEKLY, MONTHLY, YEARLY avec INTERVAL, COUNT, UNTIL, BYDAY, BYMONTHDAY, BYMONTH),
+# EXDATE, occurrences modifiées (RECURRENCE-ID) et événements annulés.
+# Non géré (rare dans un agenda perso) : BYSETPOS, BYWEEKNO, BYYEARDAY, RDATE.
+
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:  # Python < 3.9 : heure locale à décalage fixe
+    ZoneInfo = None
+
+
+def get_tz(name):
+    if name and ZoneInfo:
+        try:
+            return ZoneInfo(name.lstrip("/"))
+        except Exception:
+            pass
+    if ZoneInfo and name != CFG.get("fuseau"):
+        return get_tz(CFG.get("fuseau"))
+    return dt.datetime.now().astimezone().tzinfo
+
+
+WD = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
+DURATION = re.compile(r"([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$")
+MAX_TOURS = 50000   # garde-fou contre une règle de récurrence qui ne finirait jamais
+
+
+def ics_unescape(v):
+    out, i = [], 0
+    while i < len(v):
+        if v[i] == "\\" and i + 1 < len(v):
+            out.append("\n" if v[i + 1] in "nN" else v[i + 1])
+            i += 2
+        else:
+            out.append(v[i])
+            i += 1
+    return "".join(out)
+
+
+def ics_lines(text):
+    lines = []
+    for raw in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if raw[:1] in (" ", "\t") and lines:
+            lines[-1] += raw[1:]          # ligne repliée
+        elif raw:
+            lines.append(raw)
+    return lines
+
+
+def ics_prop(line):
+    """« NOM;PARAM=val:valeur » → (NOM, {PARAM: val}, valeur). Les « : » entre guillemets ne coupent pas."""
+    quoted = False
+    for i, c in enumerate(line):
+        if c == '"':
+            quoted = not quoted
+        elif c == ":" and not quoted:
+            head, value = line[:i], line[i + 1:]
+            break
+    else:
+        return None
+    parts = head.split(";")
+    params = {}
+    for p in parts[1:]:
+        if "=" in p:
+            k, v = p.split("=", 1)
+            params[k.upper()] = v.strip('"')
+    return parts[0].upper(), params, value
+
+
+def parse_ics(text):
+    """Liste des VEVENT : {NOM: (params, valeur)}, EXDATE en liste. Sous-blocs (VALARM…) ignorés."""
+    events, cur, depth = [], None, 0
+    for line in ics_lines(text):
+        p = ics_prop(line)
+        if not p:
+            continue
+        name, params, value = p
+        if name == "BEGIN":
+            if cur is None and value.upper() == "VEVENT":
+                cur, depth = {"EXDATE": []}, 0
+            elif cur is not None:
+                depth += 1
+        elif name == "END":
+            if cur is not None:
+                if depth:
+                    depth -= 1
+                elif value.upper() == "VEVENT":
+                    events.append(cur)
+                    cur = None
+        elif cur is not None and not depth:
+            if name == "EXDATE":
+                cur["EXDATE"].append((params, value))
+            elif name not in cur:
+                cur[name] = (params, value)
+    return events
+
+
+def ics_time(params, value):
+    """→ (datetime avec fuseau, journée entière ?). Une date seule = minuit dans le fuseau local."""
+    v = value.strip()
+    if params.get("VALUE", "").upper() == "DATE" or len(v) == 8:
+        d = dt.datetime.strptime(v[:8], "%Y%m%d")
+        return d.replace(tzinfo=get_tz(None)), True
+    d = dt.datetime.strptime(v[:15], "%Y%m%dT%H%M%S")
+    if v.endswith("Z"):
+        return d.replace(tzinfo=dt.timezone.utc), False
+    return d.replace(tzinfo=get_tz(params.get("TZID"))), False
+
+
+def parse_duration(v):
+    m = DURATION.match(v.strip())
+    if not m:
+        return dt.timedelta(0)
+    sign, w, d, h, mi, s = m.groups()
+    td = dt.timedelta(weeks=int(w or 0), days=int(d or 0), hours=int(h or 0),
+                      minutes=int(mi or 0), seconds=int(s or 0))
+    return -td if sign == "-" else td
+
+
+def parse_rrule(v):
+    r = {}
+    for part in v.split(";"):
+        if "=" in part:
+            k, x = part.split("=", 1)
+            r[k.strip().upper()] = x.strip()
+    return r
+
+
+def byday_list(r):
+    """BYDAY=2MO,-1FR,TU → [(2, 0), (-1, 4), (0, 1)] (0 = tous les mardis de la période)."""
+    out = []
+    for x in r.get("BYDAY", "").split(","):
+        x = x.strip().upper()
+        if len(x) >= 2 and x[-2:] in WD:
+            n = x[:-2]
+            out.append((int(n) if n not in ("", "+") else 0, WD[x[-2:]]))
+    return out
+
+
+def month_days(y, m, r, start):
+    """Jours d'occurrence dans le mois (y, m) pour une règle MONTHLY / YEARLY."""
+    last = calendar.monthrange(y, m)[1]
+    days = set()
+    if r.get("BYMONTHDAY"):
+        for x in r["BYMONTHDAY"].split(","):
+            n = int(x)
+            d = n if n > 0 else last + 1 + n
+            if 1 <= d <= last:
+                days.add(d)
+    elif r.get("BYDAY"):
+        for n, wd in byday_list(r):
+            first = (wd - dt.date(y, m, 1).weekday()) % 7 + 1
+            all_days = list(range(first, last + 1, 7))
+            if n == 0:
+                days.update(all_days)
+            elif 0 < n <= len(all_days):
+                days.add(all_days[n - 1])
+            elif 0 < -n <= len(all_days):
+                days.add(all_days[n])
+    elif start.day <= last:          # le 31 n'existe pas tous les mois : mois sauté (RFC 5545)
+        days.add(start.day)
+    return [dt.date(y, m, d) for d in sorted(days)]
+
+
+def rrule_dates(r, start):
+    """Dates candidates d'une règle, dans l'ordre, à partir de la semaine/du mois/de l'année de start."""
+    freq = r.get("FREQ", "").upper()
+    step = max(1, int(r.get("INTERVAL") or 1))
+    sd = start.date()
+    bymonth = sorted(int(x) for x in r["BYMONTH"].split(",")) if r.get("BYMONTH") else None
+    for k in range(MAX_TOURS):
+        if freq == "DAILY":
+            d = sd + dt.timedelta(days=k * step)
+            wds = {wd for _, wd in byday_list(r)}
+            if (not wds or d.weekday() in wds) and (not bymonth or d.month in bymonth):
+                yield d
+        elif freq == "WEEKLY":
+            wkst = WD.get(r.get("WKST", "MO").upper(), 0)
+            base = sd - dt.timedelta(days=(sd.weekday() - wkst) % 7) + dt.timedelta(weeks=k * step)
+            wds = sorted({wd for _, wd in byday_list(r)}) or [sd.weekday()]
+            for d in sorted(base + dt.timedelta(days=(wd - wkst) % 7) for wd in wds):
+                if not bymonth or d.month in bymonth:
+                    yield d
+        elif freq == "MONTHLY":
+            mi = sd.month - 1 + k * step
+            y, m = sd.year + mi // 12, mi % 12 + 1
+            if not bymonth or m in bymonth:
+                for d in month_days(y, m, r, sd):
+                    yield d
+        elif freq == "YEARLY":
+            for m in bymonth or [sd.month]:
+                for d in month_days(sd.year + k * step, m, r, sd):
+                    yield d
+        else:
+            yield sd
+            return
+
+
+def occurrences(ev, win_start, win_end):
+    """Occurrences [(début, fin, journée)] de l'événement qui touchent [win_start, win_end)."""
+    if "DTSTART" not in ev:
+        return []
+    start, allday = ics_time(*ev["DTSTART"])
+    if allday:
+        if "DTEND" in ev:
+            ndays = (ics_time(*ev["DTEND"])[0].date() - start.date()).days
+        elif "DURATION" in ev:
+            ndays = parse_duration(ev["DURATION"][1]).days
+        else:
+            ndays = 1
+        ndays = max(1, ndays)
+    elif "DTEND" in ev:
+        dur = ics_time(*ev["DTEND"])[0] - start
+    elif "DURATION" in ev:
+        dur = parse_duration(ev["DURATION"][1])
+    else:
+        dur = dt.timedelta(0)
+
+    def make(d):
+        if allday:
+            tz = get_tz(None)
+            return (dt.datetime(d.year, d.month, d.day, tzinfo=tz),
+                    dt.datetime.combine(d + dt.timedelta(days=ndays), dt.time(0), tzinfo=tz))
+        s = dt.datetime.combine(d, start.timetz())   # même heure locale, même quand l'heure d'été change
+        return s, s + dur
+
+    exdates = set()
+    for p, v in ev["EXDATE"]:
+        for x in v.split(","):
+            if x.strip():
+                exdates.add(ics_time(p, x)[0].timestamp())
+
+    r = parse_rrule(ev["RRULE"][1]) if "RRULE" in ev else None
+    count = int(r["COUNT"]) if r and r.get("COUNT") else None
+    until = None
+    if r and r.get("UNTIL"):
+        u, u_day = ics_time({}, r["UNTIL"])
+        until = (u + dt.timedelta(days=1)).timestamp() - 1 if u_day else u.timestamp()
+
+    t0, ws, we = start.timestamp(), win_start.timestamp(), win_end.timestamp()
+    out, n = [], 0
+    for d in (rrule_dates(r, start) if r else [start.date()]):
+        s, e = make(d)
+        ts = s.timestamp()
+        if ts < t0:
+            continue
+        n += 1
+        if (count and n > count) or (until is not None and ts > until) or ts >= we:
+            break
+        if ts in exdates:
+            continue
+        if e.timestamp() > ws or (e == s and ts >= ws):
+            out.append((s, e, allday))
+    return out
+
+
+def agenda_items(text, now):
+    """Événements d'aujourd'hui et de demain (heure locale), triés."""
+    tz = get_tz(None)
+    now = now.astimezone(tz)
+    debut = dt.datetime(now.year, now.month, now.day, tzinfo=tz)
+    lendemain = debut.date() + dt.timedelta(days=2)
+    fin = dt.datetime(lendemain.year, lendemain.month, lendemain.day, tzinfo=tz)
+    events = parse_ics(text)
+    modifiees = set()        # occurrences remplacées par une version modifiée (RECURRENCE-ID)
+    for ev in events:
+        if "RECURRENCE-ID" in ev and "UID" in ev:
+            modifiees.add((ev["UID"][1], ics_time(*ev["RECURRENCE-ID"])[0].timestamp()))
+    items = []
+    for ev in events:
+        if ev.get("STATUS", ({}, ""))[1].strip().upper() == "CANCELLED":
+            continue
+        try:
+            occ = occurrences(ev, debut, fin)
+        except Exception as e:   # un événement mal formé ne doit pas vider tout l'agenda
+            sys.stderr.write("[agenda] événement ignoré : %s\n" % e)
+            continue
+        uid = ev.get("UID", ({}, None))[1]
+        for s, e, journee in occ:
+            if "RECURRENCE-ID" not in ev and (uid, s.timestamp()) in modifiees:
+                continue
+            items.append({
+                "titre": ics_unescape(ev.get("SUMMARY", ({}, ""))[1]).strip() or "(sans titre)",
+                "lieu": ics_unescape(ev.get("LOCATION", ({}, ""))[1]).strip(),
+                "debut": int(s.timestamp() * 1000), "fin": int(e.timestamp() * 1000),
+                "journee": journee,
+            })
+    items.sort(key=lambda x: (x["debut"], not x["journee"], x["titre"]))
+    return items
+
+
+def fetch_agenda():
+    url = (CFG.get("agenda_ics_url") or "").strip()
+    if url.lower().startswith("webcal://"):
+        url = "https://" + url[len("webcal://"):]
+    if not url.lower().startswith(("https://", "http://")):
+        raise ValueError("agenda_ics_url doit être un lien https://")   # sans recopier le lien (secret)
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        text = r.read().decode("utf-8", errors="replace")
+    if "BEGIN:VCALENDAR" not in text[:4096]:
+        raise ValueError("le lien ne renvoie pas un calendrier ICS")
+    items = agenda_items(text, dt.datetime.now(dt.timezone.utc))
+    log_agenda_stats(text, items)
+    return {"evenements": items, "recu": int(time.time() * 1000)}
+
+
+AGENDA_STATS = {"dernier": None}
+
+
+def log_agenda_stats(text, items):
+    """Résumé chiffré du flux dans le journal, pour le dépannage : jamais de titre, de lieu ni de date.
+
+    Écrit seulement quand le résumé change (une lecture toutes les 10 min ne doit pas user la carte SD).
+    """
+    events = parse_ics(text)
+    formes = {}
+    for ev in events:
+        p, v = ev.get("DTSTART", ({}, ""))
+        f = ("journée" if p.get("VALUE", "").upper() == "DATE" or len(v.strip()) == 8 else
+             "UTC" if v.strip().endswith("Z") else "TZID" if p.get("TZID") else "flottante")
+        formes[f] = formes.get(f, 0) + 1
+    resume = "%d événement(s) dans le flux (%d récurrent(s), %d modifié(s) ; dates : %s) → %d aujourd'hui/demain" % (
+        len(events), sum(1 for e in events if "RRULE" in e), sum(1 for e in events if "RECURRENCE-ID" in e),
+        ", ".join("%s %d" % kv for kv in sorted(formes.items())) or "aucune", len(items))
+    if resume != AGENDA_STATS["dernier"]:
+        AGENDA_STATS["dernier"] = resume
+        sys.stderr.write("[agenda] %s\n" % resume)
+
 # ---------------------------------------------------------------- HTTP
+
+DEMARRAGE = int(time.time())
+
+
+def page_version():
+    """Change quand la page (git pull) ou le serveur (redémarrage) change : la tablette se recharge alors."""
+    try:
+        st = os.stat(os.path.join(STATIC, "index.html"))
+        return "%d-%d-%d" % (DEMARRAGE, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return str(DEMARRAGE)
+
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -385,9 +737,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/data":
             payload = {
                 "maintenant": int(time.time() * 1000),
+                "version": page_version(),
                 "meteo": CACHE.get("meteo", CFG["meteo_cache_min"] * 60, fetch_weather),
                 "usage": CACHE.get("usage", CFG["usage_cache_min"] * 60, fetch_usage),
             }
+            if CFG.get("agenda_ics_url"):
+                payload["agenda"] = CACHE.get("agenda", CFG["agenda_cache_min"] * 60, fetch_agenda)
             return self.send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                              "application/json; charset=utf-8")
         if path in ("/", "/index.html"):

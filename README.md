@@ -53,6 +53,38 @@ machine.
 `"source_usage"` dans `config.json` force une source : `auto`, `oauth`,
 `logs` ou `aucune`.
 
+## Agenda (facultatif)
+
+Sous l'horloge : les événements restants d'aujourd'hui et ceux de demain, lus
+dans un **flux ICS en lecture seule**. Sans lien configuré, rien ne s'affiche.
+
+**Avec Proton Calendar** (offre payante, sur le web uniquement) : Paramètres →
+Calendriers → le calendrier → *Partager avec n'importe qui* → *Créer un lien*,
+en **détails complets**. Collez le lien sur le serveur, dans `config.json` :
+
+```json
+"agenda_ics_url": "https://calendar.proton.me/api/calendar/v1/url/…"
+```
+
+puis `sudo systemctl restart tablette`.
+
+* **Le lien est un secret** : quiconque l'a lit tous les événements de ce
+  calendrier (Proton les déchiffre pour lui). Il reste dans `config.json`,
+  jamais dans git ni dans les journaux. En cas de doute : supprimez le lien
+  dans Proton et créez-en un nouveau.
+* Les événements sont aussi visibles par toute personne du réseau local qui
+  ouvre la page du tableau de bord.
+* Flux relu toutes les 10 min (`agenda_cache_min`). Si Proton ne répond plus,
+  la dernière version reste affichée avec « Agenda non mis à jour depuis… »
+  au-delà de 2 h.
+* Lecteur ICS maison, sans dépendance : récurrences courantes (quotidienne,
+  hebdo, mensuelle comme « dernier vendredi », annuelle), exceptions,
+  occurrences déplacées, événements annulés, fuseaux et heure d'été
+  (`"fuseau"`, défaut `Europe/Paris`). Non gérés : `BYSETPOS`, `BYWEEKNO`,
+  `BYYEARDAY`, `RDATE`.
+* Avec l'agenda, l'horloge rapetisse un peu et la phrase d'explication sous
+  les jauges Claude disparaît, pour que tout tienne en 1280×800.
+
 ## Installation sur le Raspberry Pi (recommandé)
 
 Empreinte : un processus Python d'environ 25 Mo de RAM, qui dort entre deux

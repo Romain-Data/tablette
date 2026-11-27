@@ -66,6 +66,17 @@ body {
 .local .big { font-size: 64px; line-height: 1; display: block; margin-bottom: 8px; }
 .note { font-size: 14px; color: #6c6c66; margin-top: 14px; line-height: 1.5; }
 
+/* ---- agenda (sous l'horloge, seulement si un lien ICS est configuré) */
+#agenda { display: none; margin-top: 12px; }
+.ev { font-size: 21px; line-height: 1.42; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ev .h { display: inline-block; width: 86px; font-size: 18px; color: #55554f; }
+.ev.now .h { color: #161616; font-weight: bold; }
+.ev .lieu { color: #6c6c66; }
+.ev-day { font-size: 13px; letter-spacing: 2.5px; text-transform: uppercase; color: #55554f; margin-top: 8px; }
+.ev-note { font-size: 15px; color: #6c6c66; line-height: 1.45; }
+body.avec-agenda #clock { font-size: 172px; letter-spacing: -5px; }
+body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'agenda */
+
 #foot { position: absolute; left: 56px; right: 56px; bottom: 22px; font-size: 13px; color: #8a8a86; letter-spacing: 1px; }
 #foot span { float: right; }
 
@@ -74,7 +85,7 @@ body {
   #page { padding: 40px 44px; }
   #col-time, #col-weather { display: block; width: auto; border-left: 0; padding: 0; }
   #col-weather { border-top: 1px solid #8a8a86; margin-top: 30px; padding-top: 24px; }
-  #clock { font-size: 190px; }
+  #clock, body.avec-agenda #clock { font-size: 190px; }
   .gauges .g { padding-right: 28px; }
   .g .pct, .local .big { font-size: 52px; }
   .g .reset { font-size: 14px; }
@@ -82,7 +93,8 @@ body {
 /* écrans plus petits que la SM-T560 (1280×800) */
 @media (max-height: 700px) and (orientation: landscape) {
   #page { padding: 26px 36px; }
-  #clock { font-size: 150px; letter-spacing: -4px; }
+  #clock, body.avec-agenda #clock { font-size: 150px; letter-spacing: -4px; }
+  .ev { font-size: 18px; }
   #w-temp { font-size: 70px; }
   #w-icon svg { width: 72px; height: 72px; }
   .g .pct, .local .big { font-size: 48px; }
@@ -97,6 +109,7 @@ body {
       <div class="label">Aujourd'hui</div>
       <div id="date" class="serif">&nbsp;</div>
       <div id="clock" class="serif">--:--</div>
+      <div id="agenda"><div class="label">Agenda</div><div id="agenda-list"></div></div>
     </div>
     <div class="cell" id="col-weather">
       <div class="label" id="w-city">Météo</div>
@@ -127,6 +140,7 @@ body {
   var offset = 0;          // décalage horloge tablette / serveur
   var lastMinute = -1;
   var lastOk = 0;
+  var version = null;      // version de la page côté serveur : si elle change, on recharge
 
   function $(id) { return document.getElementById(id); }
   function pad(n) { return n < 10 ? '0' + n : '' + n; }
@@ -231,7 +245,7 @@ body {
           '<div class="reset">' + resetText(g.reset) + '</div></div>';
       }
       h += '</div>';
-      h += '<div class="note">Part utilisée des limites de l\'abonnement (claude.ai, applis et Claude Code confondus). ' +
+      h += '<div class="note explic">Part utilisée des limites de l\'abonnement (claude.ai, applis et Claude Code confondus). ' +
         'Le trait pointillé indique le rythme régulier.</div>';
     } else if (u.source === 'logs') {
       var L = u.local || {}, b = L.bloc_actif;
@@ -244,13 +258,70 @@ body {
       }
       h += '</div><div class="g local"><span class="big serif">' + fmtTokens(L.tokens_7j || 0) +
         '</span>jetons sur 7 jours<br><span class="reset">' + (L.messages_7j || 0) + ' réponses</span></div></div>';
-      h += '<div class="note">Estimation depuis les journaux de Claude Code sur cet ordinateur seulement ' +
+      h += '<div class="note explic">Estimation depuis les journaux de Claude Code sur cet ordinateur seulement ' +
         '(les conversations claude.ai n\'y figurent pas, et Anthropic ne publie pas la limite en jetons).' +
         (u.avertissement ? '<br>Jauges officielles indisponibles : ' + esc(u.avertissement) : '') + '</div>';
     } else {
       h = '<div class="note">Suivi de l\'usage désactivé.</div>';
     }
     body.innerHTML = h;
+  }
+
+  /* ---------- agenda */
+  function dayStart(d, plus) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + plus).getTime(); }
+
+  function renderAgenda(a) {
+    var box = $('agenda');
+    if (!a) { box.style.display = 'none'; document.body.className = ''; return; }
+    box.style.display = 'block';
+    document.body.className = 'avec-agenda';
+    if (a.erreur) {
+      $('agenda-list').innerHTML = '<div class="ev-note">Agenda indisponible : ' + esc(a.erreur) + '</div>';
+      return;
+    }
+    var n = now(), t = n.getTime();
+    var portrait = window.innerHeight > window.innerWidth;
+    var max = portrait ? 9 : 5;                  // lignes disponibles sous l'horloge (mesuré en 1280×800)
+    var days = [{ nom: null, d0: dayStart(n, 0), d1: dayStart(n, 1) },
+                { nom: 'Demain', d0: dayStart(n, 1), d1: dayStart(n, 2) }];
+    var lines = [], hidden = 0;
+    for (var k = 0; k < days.length; k++) {
+      var D = days[k], list = [];
+      for (var i = 0; i < a.evenements.length; i++) {
+        var e = a.evenements[i];
+        var touches = e.debut < D.d1 && (e.fin > D.d0 || (e.fin === e.debut && e.debut >= D.d0));
+        var fini = e.fin === e.debut ? e.debut < t - 30 * 60000 : e.fin <= t;
+        if (touches && !(k === 0 && fini)) list.push(e);
+      }
+      list.sort(function (x, y) {
+        if (x.journee !== y.journee) return x.journee ? -1 : 1;
+        return x.debut - y.debut;
+      });
+      if (D.nom) {
+        if (!list.length) continue;
+        if (lines.length + 1 >= max) { hidden += list.length; continue; }
+        lines.push('<div class="ev-day">' + D.nom + '</div>');
+      } else if (!list.length) {
+        lines.push('<div class="ev"><span class="h">—</span>Rien de prévu aujourd\'hui</div>');
+      }
+      for (var j = 0; j < list.length; j++) {
+        var ev = list[j];
+        if (lines.length >= max) { hidden += list.length - j; break; }
+        var enCours = !ev.journee && ev.debut <= t && t < ev.fin;
+        var h = ev.journee ? 'journée' : hm(new Date(ev.debut));
+        lines.push('<div class="ev' + (enCours ? ' now' : '') + '"><span class="h">' + h + '</span>' +
+          esc(ev.titre) + (ev.lieu ? '<span class="lieu"> · ' + esc(ev.lieu) + '</span>' : '') + '</div>');
+      }
+    }
+    if (hidden) {
+      // remplace la dernière ligne pour ne pas déborder
+      if (lines.length >= max) { lines.pop(); hidden++; }
+      lines.push('<div class="ev-note">+ ' + hidden + ' autre' + (hidden > 1 ? 's' : '') + '</div>');
+    }
+    if (a.recu && t - a.recu > 2 * 3600000) {
+      lines.push('<div class="ev-note">Agenda non mis à jour depuis ' + hm(new Date(a.recu)) + '</div>');
+    }
+    $('agenda-list').innerHTML = lines.join('');
   }
 
   /* ---------- données */
@@ -263,10 +334,16 @@ body {
       if (x.status === 200) {
         try {
           var d = JSON.parse(x.responseText);
+          if (d.version) {
+            // nouveau code déployé (git pull ou redémarrage du service) : recharger la page
+            if (version && d.version !== version) { location.reload(true); return; }
+            version = d.version;
+          }
           if (d.maintenant) offset = d.maintenant - new Date().getTime();
           lastMinute = -1; tick();
           renderWeather(d.meteo);
           renderUsage(d.usage);
+          renderAgenda(d.agenda);
           lastOk = now().getTime();
           $('updated').innerHTML = 'mis à jour à ' + hm(now());
         } catch (e) {

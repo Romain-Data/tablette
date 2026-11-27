@@ -6,5 +6,7 @@
   "longitude": null,
   "source_usage": "auto",
   "meteo_cache_min": 15,
-  "usage_cache_min": 3
+  "usage_cache_min": 3,
+  "agenda_ics_url": null,
+  "agenda_cache_min": 10
 }
