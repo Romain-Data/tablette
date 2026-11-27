@@ -67,10 +67,17 @@ dossier avec `scp -r`) :
 git clone https://github.com/Romain-Data/tablette.git ~/tablette
 cd ~/tablette
 cp config.example.json config.json
+sed -i 's/"port": 8080/"port": 8090/' config.json
 ```
 
-Vérifiez que le port est libre (`ss -ltn | grep 8080`). Sinon, changez
-`"port"` dans `config.json`.
+Sur le Pi, le tableau de bord écoute sur le **port 8090** : le 8080 par
+défaut y est déjà pris par l'interface d'admin de Nextcloud AIO. Vérifiez que
+le port est libre (`ss -ltn | grep 8090`), sinon choisissez-en un autre dans
+`config.json`. Si le pare-feu ufw est actif, ouvrez-le au réseau local :
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 8090 proto tcp comment "Tableau de bord tablette depuis le LAN"
+```
 
 **2. Connecter le Pi à votre abonnement Claude**, une seule fois. Il faut un
 Raspberry Pi OS **64 bits** (`uname -m` doit afficher `aarch64`) :
@@ -107,7 +114,7 @@ au démarrage, puis affiche l'adresse à ouvrir. Ensuite :
 ```bash
 journalctl -u tablette -f            # journaux
 sudo systemctl restart tablette      # après un git pull ou une modif de config.json
-curl -s localhost:8080/api/data | python3 -m json.tool | head   # vérification
+curl -s localhost:8090/api/data | python3 -m json.tool | head   # vérification
 ```
 
 **4. Arrêter l'ancienne installation sur le Mac**, si elle tournait :
@@ -117,7 +124,7 @@ launchctl unload ~/Library/LaunchAgents/fr.tablette.dashboard.plist
 rm ~/Library/LaunchAgents/fr.tablette.dashboard.plist
 ```
 
-**5. Changer l'adresse sur la tablette** : `http://<ip-du-pi>:8080`. Android
+**5. Changer l'adresse sur la tablette** : `http://<ip-du-pi>:8090`. Android
 4.4 ne résout pas les noms en `.local` : utilisez l'adresse IP, et fixez-la
 dans votre box (bail DHCP statique).
 
@@ -147,7 +154,8 @@ doit rester allumé et hors veille pour que la tablette se mette à jour.
 
 ## Sur la tablette
 
-1. Ouvrir `http://<ip-du-serveur>:8080` dans le navigateur.
+1. Ouvrir `http://<ip-du-serveur>:<port>` dans le navigateur (8090 sur le
+   Pi, 8080 par défaut sur le Mac).
 2. Pour un vrai mode « cadre » : **Fully Kiosk Browser** (prendre une version
    encore compatible Android 4.4 si la dernière ne s'installe pas) avec écran
    toujours allumé et page de démarrage sur l'adresse ci-dessus. Sans Fully :
