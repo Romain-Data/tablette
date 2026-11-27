@@ -77,6 +77,13 @@ body {
 body.avec-agenda #clock { font-size: 172px; letter-spacing: -5px; }
 body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'agenda */
 
+/* ---- mode nuit : noir, l'heure seule en gris sombre ; un toucher montre le tableau 1 min */
+#nuit { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 10;
+        background: #000; text-align: center; cursor: pointer; }
+#n-wrap { position: absolute; left: 0; right: 0; top: 50%; margin-top: -150px; }
+#n-clock { font-size: 240px; line-height: 1; letter-spacing: -6px; color: #4a4a47; }
+#n-date { font-size: 24px; letter-spacing: 1px; color: #3a3a38; margin-top: 22px; }
+
 #foot { position: absolute; left: 56px; right: 56px; bottom: 22px; font-size: 13px; color: #8a8a86; letter-spacing: 1px; }
 #foot span { float: right; }
 
@@ -89,6 +96,7 @@ body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'ag
   .gauges .g { padding-right: 28px; }
   .g .pct, .local .big { font-size: 52px; }
   .g .reset { font-size: 14px; }
+  #n-clock { font-size: 200px; }
 }
 /* écrans plus petits que la SM-T560 (1280×800) */
 @media (max-height: 700px) and (orientation: landscape) {
@@ -132,6 +140,8 @@ body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'ag
   <div id="foot">TABLETTE<span id="updated"></span></div>
 </div>
 
+<div id="nuit"><div id="n-wrap"><div id="n-clock" class="serif">--:--</div><div id="n-date" class="serif"></div></div></div>
+
 <script>
 (function () {
   var JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
@@ -166,14 +176,64 @@ body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'ag
   };
   function icon(name) { return ICONS[name] || ICONS.nuage; }
 
+  /* ---------- mode nuit
+     La page passe en noir avec l'heure seule entre nuit.debut et nuit.fin (minutes depuis minuit,
+     envoyées par le serveur). Le rétroéclairage, lui, n'est accessible qu'à Fully Kiosk : si son
+     interface JavaScript est activée (objet « fully »), on le baisse la nuit et on le rétablit le matin. */
+  // nuitActive vaut null tant que l'état n'a jamais été appliqué : le premier passage règle toujours la
+  // luminosité (une page rechargée le matin rétablit celle du jour au lieu de rester sombre).
+  var nuitCfg = null, nuitActive = null, reveilJusqua = 0;
+
+  function memo(k, v) {      // localStorage peut être absent ou refusé : jamais bloquant
+    try {
+      if (v === undefined) return window.localStorage.getItem(k);
+      window.localStorage.setItem(k, String(v));
+    } catch (e) {}
+    return null;
+  }
+  function fullyApi() {
+    return window.fully && typeof window.fully.setScreenBrightness === 'function' ? window.fully : null;
+  }
+  function setBrightness(night) {
+    var f = fullyApi();
+    if (!f || !nuitCfg) return;
+    try {
+      if (night) {
+        if (nuitCfg.luminosite == null) return;
+        var cur = typeof f.getScreenBrightness === 'function' ? parseInt(f.getScreenBrightness(), 10) : NaN;
+        if (!isNaN(cur) && cur > nuitCfg.luminosite) memo('luminosite_jour', cur);   // à rétablir le matin
+        f.setScreenBrightness(nuitCfg.luminosite);
+      } else {
+        var j = nuitCfg.luminosite_jour != null ? nuitCfg.luminosite_jour : parseInt(memo('luminosite_jour'), 10);
+        if (j != null && !isNaN(j)) f.setScreenBrightness(j);
+      }
+    } catch (e) {}
+  }
+  function isNight(d) {
+    if (!nuitCfg) return false;
+    var m = d.getHours() * 60 + d.getMinutes(), s = nuitCfg.debut, e = nuitCfg.fin;
+    if (s === e) return false;
+    return s < e ? (m >= s && m < e) : (m >= s || m < e);   // 21:00 → 09:00 passe par minuit
+  }
+  function checkNight(d) {
+    if (!nuitCfg) { $('nuit').style.display = 'none'; return; }   // réglages pas encore reçus
+    var night = isNight(d);
+    if (night !== nuitActive) { nuitActive = night; setBrightness(night); }   // seulement aux changements
+    $('nuit').style.display = night && d.getTime() >= reveilJusqua ? 'block' : 'none';
+  }
+
   /* ---------- heure */
   function tick() {
     var d = now();
+    checkNight(d);
     if (d.getMinutes() === lastMinute) return;
     lastMinute = d.getMinutes();
-    $('clock').innerHTML = hm(d);
-    $('date').innerHTML = JOURS[d.getDay()] + ' ' + d.getDate() + ' ' + MOIS[d.getMonth()];
+    var date = JOURS[d.getDay()] + ' ' + d.getDate() + ' ' + MOIS[d.getMonth()];
+    $('clock').innerHTML = $('n-clock').innerHTML = hm(d);
+    $('date').innerHTML = $('n-date').innerHTML = date;
   }
+  // La nuit, toucher l'écran montre le tableau de bord complet pendant 1 minute.
+  $('nuit').onclick = function () { reveilJusqua = now().getTime() + 60000; checkNight(now()); };
 
   /* ---------- météo */
   function renderWeather(w) {
@@ -340,6 +400,11 @@ body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'ag
             version = d.version;
           }
           if (d.maintenant) offset = d.maintenant - new Date().getTime();
+          if (nuitCfg && !d.nuit) {             // mode nuit désactivé : rétablir la luminosité si besoin
+            if (nuitActive) setBrightness(false);
+            nuitActive = null;
+          }
+          nuitCfg = d.nuit || null;
           lastMinute = -1; tick();
           renderWeather(d.meteo);
           renderUsage(d.usage);

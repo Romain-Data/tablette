@@ -51,6 +51,11 @@ DEFAULT_CONFIG = {
     "agenda_ics_url": None,
     "agenda_cache_min": 10,
     "fuseau": "Europe/Paris",       # fuseau des événements sans fuseau et des journées entières
+    # Mode nuit : écran noir avec l'heure seule entre ces deux heures (null = désactivé).
+    "nuit_debut": "21:00",
+    "nuit_fin": "09:00",
+    "nuit_luminosite": 5,           # rétroéclairage la nuit, 0-255 (Fully Kiosk + interface JavaScript)
+    "jour_luminosite": None,        # le jour : null = celle d'avant la nuit, sinon 0-255
 }
 
 
@@ -710,6 +715,35 @@ def log_agenda_stats(text, items):
 DEMARRAGE = int(time.time())
 
 
+NUIT_ERREUR = []
+
+
+def hhmm_to_min(s):
+    h, m = str(s).strip().split(":")
+    h, m = int(h), int(m)
+    if not (0 <= h < 24 and 0 <= m < 60):
+        raise ValueError(s)
+    return h * 60 + m
+
+
+def night_config():
+    """Plage de nuit en minutes depuis minuit, ou None si désactivée ou mal écrite."""
+    if not CFG.get("nuit_debut") or not CFG.get("nuit_fin"):
+        return None
+    try:
+        debut, fin = hhmm_to_min(CFG["nuit_debut"]), hhmm_to_min(CFG["nuit_fin"])
+    except (ValueError, TypeError):
+        if not NUIT_ERREUR:   # une seule fois, pas à chaque requête de la tablette
+            NUIT_ERREUR.append(1)
+            sys.stderr.write("[nuit] nuit_debut / nuit_fin doivent s'écrire « HH:MM » : mode nuit désactivé\n")
+        return None
+
+    def lum(v):
+        return None if v is None else max(0, min(255, int(v)))
+    return {"debut": debut, "fin": fin,
+            "luminosite": lum(CFG.get("nuit_luminosite")), "luminosite_jour": lum(CFG.get("jour_luminosite"))}
+
+
 def page_version():
     """Change quand la page (git pull) ou le serveur (redémarrage) change : la tablette se recharge alors."""
     try:
@@ -738,6 +772,7 @@ class Handler(BaseHTTPRequestHandler):
             payload = {
                 "maintenant": int(time.time() * 1000),
                 "version": page_version(),
+                "nuit": night_config(),
                 "meteo": CACHE.get("meteo", CFG["meteo_cache_min"] * 60, fetch_weather),
                 "usage": CACHE.get("usage", CFG["usage_cache_min"] * 60, fetch_usage),
             }
