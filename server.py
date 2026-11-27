@@ -56,6 +56,10 @@ DEFAULT_CONFIG = {
     "nuit_fin": "09:00",
     "nuit_luminosite": 5,           # rétroéclairage la nuit, 0-255 (Fully Kiosk + interface JavaScript)
     "jour_luminosite": None,        # le jour : null = celle d'avant la nuit, sinon 0-255
+    # Rappel mensuel : bandeau à partir de ce jour du mois (1SA = 1er samedi, -1FR = dernier
+    # vendredi…) jusqu'à ce qu'on le touche deux fois sur la tablette. null = désactivé.
+    "rappel_texte": "Rituel mensuel des mises à jour du Pi",
+    "rappel_jour": "1SA",
 }
 
 
@@ -744,6 +748,25 @@ def night_config():
             "luminosite": lum(CFG.get("nuit_luminosite")), "luminosite_jour": lum(CFG.get("jour_luminosite"))}
 
 
+def reminder_config():
+    """Rappel du mois en cours : {texte, debut (ms), cle « AAAA-MM »}, ou None.
+
+    La tablette l'affiche à partir de « debut » et mémorise « cle » quand on le marque fait :
+    le mois suivant, nouvelle clé, nouveau rappel.
+    """
+    texte, code = CFG.get("rappel_texte"), CFG.get("rappel_jour")
+    if not texte or not code:
+        return None
+    tz = get_tz(None)
+    now = dt.datetime.now(tz)
+    jours = month_days(now.year, now.month, {"BYDAY": str(code)}, now.date())
+    if not byday_list({"BYDAY": str(code)}) or not jours:
+        return None                       # code mal écrit (attendu : 1SA, 2MO, -1FR…)
+    d = jours[0]
+    debut = dt.datetime(d.year, d.month, d.day, tzinfo=tz)
+    return {"texte": texte, "debut": int(debut.timestamp() * 1000), "cle": now.strftime("%Y-%m")}
+
+
 def page_version():
     """Change quand la page (git pull) ou le serveur (redémarrage) change : la tablette se recharge alors."""
     try:
@@ -773,6 +796,7 @@ class Handler(BaseHTTPRequestHandler):
                 "maintenant": int(time.time() * 1000),
                 "version": page_version(),
                 "nuit": night_config(),
+                "rappel": reminder_config(),
                 "meteo": CACHE.get("meteo", CFG["meteo_cache_min"] * 60, fetch_weather),
                 "usage": CACHE.get("usage", CFG["usage_cache_min"] * 60, fetch_usage),
             }
