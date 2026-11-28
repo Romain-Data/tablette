@@ -71,6 +71,27 @@ est celui de la page web : pour le flux ICS, gardez le jeton et écrivez dans
 `sudo systemctl restart tablette`. Vérification :
 `journalctl -u tablette | grep agenda` affiche le nombre d'événements lus.
 
+**Nextcloud sur la même machine (cas du Pi, Nextcloud AIO).** Inutile de
+passer par l'adresse publique (Internet, puis Cloudflare, puis retour) : le
+serveur web d'AIO écoute en local sur le port `APACHE_PORT` (11000), en http,
+seulement sur `127.0.0.1`. Même jeton, même contenu, sans trafic externe, et
+l'agenda reste à jour si Internet est coupé :
+
+```json
+"agenda_ics_url": "http://127.0.0.1:11000/remote.php/dav/public-calendars/<jeton>?export"
+```
+
+Si `APACHE_PORT` change dans AIO, changez ce lien aussi, sinon la tablette
+affiche « Agenda indisponible ».
+
+Configuration du Pi (depuis le 28/11/2026) : agenda « Personnel » de Nextcloud,
+lu par ce lien local, avec `"agenda_cache_min": 2`. Un événement ajouté
+apparaît donc sur la tablette en 3 min au plus (2 min de cache, puis 1 min de
+rafraîchissement de la page). Coût mesuré d'une lecture : environ 0,2 s de CPU
+pour Nextcloud, 7 ms pour l'analyse, 52 Ko. À 30 lectures par heure, cela fait
+environ 0,05 % du Pi. Aucune écriture sur la carte SD : le journal n'a une
+ligne que quand l'agenda change.
+
 *Autre source* : tout lien ICS en lecture seule convient, par exemple Proton
 Calendar (offre payante, sur le web : Paramètres → Calendriers → *Partager avec
 n'importe qui* → *Créer un lien*, en détails complets).
@@ -81,7 +102,7 @@ n'importe qui* → *Créer un lien*, en détails complets).
   créez-en un nouveau.
 * Les événements sont aussi visibles par toute personne du réseau local qui
   ouvre la page du tableau de bord.
-* Flux relu toutes les 10 min (`agenda_cache_min`). Si le serveur d'agenda ne répond plus,
+* Flux relu toutes les 10 min par défaut (`agenda_cache_min`). Si le serveur d'agenda ne répond plus,
   la dernière version reste affichée avec « Agenda non mis à jour depuis… »
   au-delà de 2 h.
 * Lecteur ICS maison, sans dépendance : récurrences courantes (quotidienne,
