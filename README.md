@@ -58,23 +58,30 @@ machine.
 Sous l'horloge : les événements restants d'aujourd'hui et ceux de demain, lus
 dans un **flux ICS en lecture seule**. Sans lien configuré, rien ne s'affiche.
 
-**Avec Proton Calendar** (offre payante, sur le web uniquement) : Paramètres →
-Calendriers → le calendrier → *Partager avec n'importe qui* → *Créer un lien*,
-en **détails complets**. Collez le lien sur le serveur, dans `config.json` :
+**Avec Nextcloud** (appli Agenda) : menu « … » du calendrier → *Partager* →
+*Partager le lien*. Le lien affiché, `https://<nextcloud>/apps/calendar/p/<jeton>`,
+est celui de la page web : pour le flux ICS, gardez le jeton et écrivez dans
+`config.json` sur le serveur :
 
 ```json
-"agenda_ics_url": "https://calendar.proton.me/api/calendar/v1/url/…"
+"agenda_ics_url": "https://<nextcloud>/remote.php/dav/public-calendars/<jeton>?export"
 ```
 
-puis `sudo systemctl restart tablette`.
+(le « lien d'abonnement » `webcal://…?export` du même menu marche aussi), puis
+`sudo systemctl restart tablette`. Vérification :
+`journalctl -u tablette | grep agenda` affiche le nombre d'événements lus.
+
+*Autre source* : tout lien ICS en lecture seule convient, par exemple Proton
+Calendar (offre payante, sur le web : Paramètres → Calendriers → *Partager avec
+n'importe qui* → *Créer un lien*, en détails complets).
 
 * **Le lien est un secret** : quiconque l'a lit tous les événements de ce
-  calendrier (Proton les déchiffre pour lui). Il reste dans `config.json`,
-  jamais dans git ni dans les journaux. En cas de doute : supprimez le lien
-  dans Proton et créez-en un nouveau.
+  calendrier. Il reste dans `config.json`, jamais dans git ni dans les
+  journaux. En cas de doute : supprimez le lien de partage dans Nextcloud et
+  créez-en un nouveau.
 * Les événements sont aussi visibles par toute personne du réseau local qui
   ouvre la page du tableau de bord.
-* Flux relu toutes les 10 min (`agenda_cache_min`). Si Proton ne répond plus,
+* Flux relu toutes les 10 min (`agenda_cache_min`). Si le serveur d'agenda ne répond plus,
   la dernière version reste affichée avec « Agenda non mis à jour depuis… »
   au-delà de 2 h.
 * Lecteur ICS maison, sans dépendance : récurrences courantes (quotidienne,

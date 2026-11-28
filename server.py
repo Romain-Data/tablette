@@ -11,7 +11,7 @@ Sert la page (static/index.html) et une seule route JSON : /api/data
              2) à défaut, estimation à partir des journaux locaux de Claude Code
                (~/.claude/projects/**/*.jsonl), comme le fait ccusage.
   - agenda : (facultatif) flux ICS en lecture seule, par exemple le lien de
-             partage d'un calendrier Proton ; événements d'aujourd'hui et de demain.
+             partage d'un calendrier Nextcloud ; événements d'aujourd'hui et de demain.
 
 Python 3 uniquement, aucune dépendance. Lancer :  python3 server.py
 """
