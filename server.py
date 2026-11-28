@@ -18,6 +18,7 @@ Python 3 uniquement, aucune dépendance. Lancer :  python3 server.py
 import calendar
 import datetime as dt
 import glob
+import hmac
 import json
 import os
 import re
@@ -73,6 +74,11 @@ DEFAULT_CONFIG = {
     "healthchecks_api_url": "https://healthchecks.io/api/v3/checks/",
     # checks rouges « normaux » (signalés discrètement, sans bandeau) : morceaux de leur nom
     "alerte_info": ["nouvelles images"],
+    # Livraison : le téléphone envoie les notifications de l'appli de livraison sur /api/livraison,
+    # avec ce jeton dans l'en-tête X-Jeton. null = route désactivée.
+    "livraison_jeton": None,
+    "livraison_libelle": "Uber Eats",
+    "livraison_marge_min": 30,      # encadré masqué 30 min après l'heure prévue, faute de « livrée »
 }
 
 
@@ -828,6 +834,151 @@ def fetch_alerts():
     return {"alertes": items, "verifie": int(time.time() * 1000),
             "healthchecks": bool(CFG.get("healthchecks_api_key"))}
 
+# ---------------------------------------------------------------- livraison (notifications du téléphone)
+#
+# Aucune appli de livraison n'offre d'API client : le téléphone (MacroDroid) envoie le texte de
+# chaque notification de l'appli en POST sur /api/livraison, avec le jeton de config.json dans
+# l'en-tête X-Jeton. Le serveur en tire l'étape et l'heure prévue ; la tablette affiche un encadré
+# tant que la commande est en cours. Tout reste en mémoire : rien n'est écrit sur la carte SD, et un
+# redémarrage du service oublie la commande en cours. Les textes reçus (30 derniers) se relisent
+# avec GET /api/livraison et le même jeton, pour ajuster les motifs ci-dessous.
+
+LIVRAISON_LOCK = threading.Lock()
+LIVRAISON = {"etat": None, "recues": []}
+LIVRAISON_MAX_RECUES = 30
+LIVRAISON_SILENCE_H = 2          # sans heure prévue ni notification depuis 2 h : commande oubliée
+LIVRAISON_LIVREE_MIN = 10        # « Livrée à 20:17 » reste affiché 10 min
+
+# Étapes reconnues, dans l'ordre de priorité (la première qui correspond l'emporte).
+# Attention aux faux amis : « Arrivée prévue à 20:15 », « sera livrée vers… », « livraison ».
+ETAPES = [
+    ("annulee", r"\bannul[ée]e?s?\b|\bcancell?ed\b"),
+    ("livree", r"(?:a [ée]t[ée]|est|commande) livr[ée]e?s?\b|bon app[ée]tit|\bdelivered\b|\benjoy\b"),
+    ("arrive", r"\best (?:bient[ôo]t )?(?:arriv[ée]e?|l[àa])\b|vous attend|\bis here\b|\bhas arrived\b"
+               r"|\barriving now\b"),
+    ("en_route", r"en route|en chemin|en cours de livraison|out for delivery|r[ée]cup[ée]r|est parti|\barrive\b|on (?:its|the|their) way"
+                 r"|picked up|\bheading\b"),
+    ("preparation", r"pr[ée]par|en cuisine|preparing"),
+    ("confirmee", r"confirm|accept[ée]|\bre[çc]ue\b|\bplaced\b|\breceived\b"),
+]
+ETAPES_RE = [(k, re.compile(m, re.I)) for k, m in ETAPES]
+LIBELLES_ETAPE = {"confirmee": "Commande confirmée", "preparation": "En préparation", "en_route": "En route",
+                  "arrive": "Le livreur est là", "livree": "Livrée", "annulee": "Annulée", None: "Commande en cours"}
+
+# 20:15, 20h15, 20 h 15, 20h, 8:15 PM
+HEURE_RE = re.compile(r"(?<![\d:])([01]?\d|2[0-3])(?:\s*:\s*([0-5]\d)|\s*h\s*([0-5]\d)?(?![a-z]))"
+                      r"(?:\s*([ap])\.?\s?m\b\.?)?", re.I)
+# 12 min, 12-17 min, 12 à 17 minutes
+MINUTES_RE = re.compile(r"(?<!\d)(\d{1,3})(?:\s*(?:-|–|à|to)\s*(\d{1,3}))?\s*min", re.I)
+
+
+def heure_proche(h, m, now):
+    """Heure h:m la plus proche de maintenant (une commande de 23:50 peut arriver à 00:15)."""
+    d = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    if d < now - dt.timedelta(hours=12):
+        d += dt.timedelta(days=1)
+    elif d > now + dt.timedelta(hours=12):
+        d -= dt.timedelta(days=1)
+    return d
+
+
+def analyse_livraison(texte, now):
+    """→ (étape ou None, début prévu, fin prévue) ; heures en datetime ou None."""
+    etape = next((k for k, rx in ETAPES_RE if rx.search(texte)), None)
+    heures = []
+    for mt in HEURE_RE.finditer(texte):
+        h, m = int(mt.group(1)), int(mt.group(2) or mt.group(3) or 0)
+        ampm = (mt.group(4) or "").lower()
+        if ampm and h > 12:
+            continue
+        if ampm == "p" and h < 12:
+            h += 12
+        elif ampm == "a" and h == 12:
+            h = 0
+        heures.append(heure_proche(h, m, now))
+    if heures:
+        debut, fin = heures[0], heures[0]
+        # fourchette « 20:10 – 20:25 » : deux heures proches, dans l'ordre
+        if len(heures) > 1 and dt.timedelta(0) < heures[1] - heures[0] <= dt.timedelta(minutes=90):
+            fin = heures[1]
+        return etape, debut, fin
+    mt = MINUTES_RE.search(texte)
+    if mt:
+        a = int(mt.group(1))
+        b = int(mt.group(2)) if mt.group(2) else a
+        if 0 <= a <= b <= 180:
+            return etape, now + dt.timedelta(minutes=a), now + dt.timedelta(minutes=b)
+    return etape, None, None
+
+
+def livraison_finie(e, now_ms):
+    if e["etape"] == "annulee":
+        return True
+    if e["etape"] == "livree":
+        return now_ms > e["maj"] + LIVRAISON_LIVREE_MIN * 60000
+    if e.get("prevue_fin"):
+        return now_ms > e["prevue_fin"] + (CFG.get("livraison_marge_min") or 30) * 60000
+    return now_ms > e["maj"] + LIVRAISON_SILENCE_H * 3600000
+
+
+def livraison_recue(texte, now=None):
+    """Enregistre une notification → (ce qui a été reconnu, état de la commande ou None)."""
+    now = now or dt.datetime.now(get_tz(None))
+    now_ms = int(now.timestamp() * 1000)
+    etape, debut, fin = analyse_livraison(texte, now)
+    ms = (lambda d: int(d.timestamp() * 1000) if d else None)
+    with LIVRAISON_LOCK:
+        entree = {"recu": now_ms, "texte": texte[:1000], "etape": etape,
+                  "prevue": debut.strftime("%H:%M") if debut else None}
+        LIVRAISON["recues"].append(entree)
+        del LIVRAISON["recues"][:-LIVRAISON_MAX_RECUES]
+        e = LIVRAISON["etat"]
+        if e is None or e["etape"] in ("livree", "annulee") or livraison_finie(e, now_ms):
+            # Nouvelle commande seulement sur une étape reconnue : une notification publicitaire
+            # (« -30 % jusqu'à 23h ») ne doit pas faire apparaître d'encadré.
+            if etape not in ("confirmee", "preparation", "en_route", "arrive"):
+                LIVRAISON["etat"] = None
+                return entree, None
+            e = LIVRAISON["etat"] = {"commande": now_ms, "etape": None, "prevue_debut": None, "prevue_fin": None}
+        if etape:
+            e["etape"] = etape
+        if debut:
+            e["prevue_debut"], e["prevue_fin"] = ms(debut), ms(fin)
+        e["maj"] = now_ms
+        e["libelle"] = LIBELLES_ETAPE.get(e["etape"], LIBELLES_ETAPE[None])
+        return entree, dict(e)
+
+
+def livraison_courante():
+    with LIVRAISON_LOCK:
+        e = LIVRAISON["etat"]
+        if e and livraison_finie(e, int(time.time() * 1000)):
+            e = LIVRAISON["etat"] = None
+        if not e:
+            return None
+        return dict(e, appli=CFG.get("livraison_libelle") or "Livraison")
+
+
+def livraison_texte(raw, ctype):
+    """Texte de la notification, quelle que soit la forme du corps (JSON, formulaire, texte brut).
+
+    MacroDroid n'échappe pas les guillemets du texte inséré dans un JSON : si le JSON est invalide,
+    le corps entier est analysé tel quel, ce qui suffit pour y trouver l'heure et l'étape.
+    """
+    s = raw.decode("utf-8", errors="replace").strip()
+    if s.startswith("{"):
+        try:
+            d = json.loads(s)
+            if isinstance(d, dict):
+                return " · ".join(str(v).strip() for v in d.values() if str(v).strip())
+        except ValueError:
+            pass
+    elif "x-www-form-urlencoded" in ctype:
+        champs = " · ".join(v.strip() for _, v in urllib.parse.parse_qsl(s) if v.strip())
+        if champs:
+            return champs
+    return s
+
 # ---------------------------------------------------------------- HTTP
 
 DEMARRAGE = int(time.time())
@@ -918,12 +1069,55 @@ class Handler(BaseHTTPRequestHandler):
             }
             if CFG.get("agenda_ics_url"):
                 payload["agenda"] = CACHE.get("agenda", CFG["agenda_cache_min"] * 60, fetch_agenda)
-            return self.send(200, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-                             "application/json; charset=utf-8")
+            if CFG.get("livraison_jeton"):
+                payload["livraison"] = livraison_courante()
+            return self.send_json(200, payload)
+        if path == "/api/livraison" and self.livraison_autorisee():
+            # dépannage : les derniers textes reçus, tels quels (jeton exigé : ils peuvent contenir un prénom)
+            with LIVRAISON_LOCK:
+                recues = list(LIVRAISON["recues"])
+            return self.send_json(200, {"etat": livraison_courante(), "recues": recues})
         if path in ("/", "/index.html"):
             with open(os.path.join(STATIC, "index.html"), "rb") as f:
                 return self.send(200, f.read(), "text/html; charset=utf-8")
         self.send(404, b"introuvable", "text/plain; charset=utf-8")
+
+    def send_json(self, code, obj):
+        self.send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+    def livraison_autorisee(self):
+        """Jeton de l'en-tête X-Jeton ; répond 404 (route désactivée) ou 403, et renvoie False, sinon True."""
+        jeton = CFG.get("livraison_jeton")
+        if not jeton:
+            self.send(404, b"introuvable", "text/plain; charset=utf-8")
+            return False
+        if not hmac.compare_digest(self.headers.get("X-Jeton", "").strip().encode("utf-8"),
+                                   str(jeton).encode("utf-8")):
+            sys.stderr.write("[livraison] requête refusée : jeton absent ou faux (%s)\n" % self.client_address[0])
+            self.send(403, b"jeton refuse", "text/plain; charset=utf-8")
+            return False
+        return True
+
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path != "/api/livraison":
+            return self.send(404, b"introuvable", "text/plain; charset=utf-8")
+        if not self.livraison_autorisee():
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if not 0 < n <= 16384:
+            return self.send(413 if n > 0 else 400, b"corps vide ou trop long", "text/plain; charset=utf-8")
+        texte = livraison_texte(self.rfile.read(n), self.headers.get("Content-Type", ""))
+        last, etat = livraison_recue(texte)
+        # le journal ne garde que le résultat, jamais le texte (prénom du livreur, adresse…)
+        sys.stderr.write("[livraison] notification de %d caractères → étape %s, heure %s%s\n" % (
+            len(texte), last["etape"] or "non reconnue", last["prevue"] or "non reconnue",
+            "" if etat else " (aucune commande en cours)"))
+        self.send_json(200, {"ok": True, "reconnu": {"etape": last["etape"], "prevue": last["prevue"]},
+                             "commande": etat})
 
 
 def main():

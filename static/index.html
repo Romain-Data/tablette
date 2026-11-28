@@ -49,6 +49,13 @@ body {
 .day .t { font-size: 20px; }
 .day .t span { color: #6c6c66; }
 
+/* ---- livraison en cours : remplace les prévisions des 3 jours, le temps de la commande */
+#livraison { display: none; margin-top: 22px; padding-top: 12px; border-top: 1.5px solid #161616; }
+#l-heure { font-size: 48px; line-height: 1; margin: 8px 0 6px; white-space: nowrap; }
+#l-detail { font-size: 17px; color: #55554f; }
+body.avec-livraison #w-days { display: none; }
+#n-livraison { font-size: 22px; color: #5a5a57; margin-top: 22px; letter-spacing: 0.5px; }
+
 /* ---- usage Claude */
 #usage { margin-top: 34px; }
 #usage-head { margin: 18px 0 18px; }
@@ -154,6 +161,7 @@ body.avec-rappel.avec-alerte .bar { height: 12px; margin: 8px 0 6px; }
       <div id="w-desc" class="serif">&nbsp;</div>
       <div id="w-meta">&nbsp;</div>
       <div id="w-days" class="row"></div>
+      <div id="livraison"><div class="label" id="l-titre"></div><div id="l-heure" class="serif"></div><div id="l-detail"></div></div>
     </div>
   </div>
 
@@ -171,7 +179,7 @@ body.avec-rappel.avec-alerte .bar { height: 12px; margin: 8px 0 6px; }
   <div id="rappel" class="bandeau"></div>
 </div>
 
-<div id="nuit"><div id="n-wrap"><div id="n-clock" class="serif">--:--</div><div id="n-date" class="serif"></div><div id="n-alerte"></div></div></div>
+<div id="nuit"><div id="n-wrap"><div id="n-clock" class="serif">--:--</div><div id="n-date" class="serif"></div><div id="n-livraison"></div><div id="n-alerte"></div></div></div>
 
 <script>
 (function () {
@@ -266,6 +274,7 @@ body.avec-rappel.avec-alerte .bar { height: 12px; margin: 8px 0 6px; }
     var date = JOURS[d.getDay()] + ' ' + d.getDate() + ' ' + MOIS[d.getMonth()];
     $('clock').innerHTML = $('n-clock').innerHTML = hm(d);
     $('date').innerHTML = $('n-date').innerHTML = date;
+    if (livCfg) renderLivraison();       // « dans 12 min » avance avec l'horloge
   }
   // La nuit, toucher l'écran montre le tableau de bord complet pendant 1 minute.
   $('nuit').onclick = function () { reveilJusqua = now().getTime() + 60000; checkNight(now()); };
@@ -475,6 +484,44 @@ body.avec-rappel.avec-alerte .bar { height: 12px; margin: 8px 0 6px; }
     nuit.innerHTML = show ? (alertes.length > 1 ? alertes.length + ' alertes sur le Pi' : 'Alerte sur le Pi : ' + alertes[0]) : '';
   }
 
+  /* ---------- livraison en cours (notifications du téléphone relayées au serveur)
+     Remplace les prévisions des 3 jours ; recalculé chaque minute pour le « dans 12 min ». */
+  var livCfg = null;
+
+  function renderLivraison() {
+    var l = livCfg, t = now().getTime(), nuit = $('n-livraison');
+    bodyClass('avec-livraison', !!l);
+    $('livraison').style.display = l ? 'block' : 'none';
+    if (!l) { nuit.innerHTML = ''; return; }
+    var grand, detail = '', ligneNuit;
+    if (l.etape === 'livree') {
+      grand = 'Livrée';
+      detail = 'à ' + hm(new Date(l.maj));
+      ligneNuit = 'Commande livrée à ' + hm(new Date(l.maj));
+    } else if (l.etape === 'arrive') {
+      grand = 'Le livreur est là';
+      detail = 'depuis ' + hm(new Date(l.maj));
+      ligneNuit = 'Le livreur est là';
+    } else if (l.prevue_debut) {
+      grand = hm(new Date(l.prevue_debut));
+      if (l.prevue_fin && l.prevue_fin - l.prevue_debut >= 60000) grand += ' – ' + hm(new Date(l.prevue_fin));
+      var mins = Math.round((l.prevue_debut - t) / 60000);
+      detail = mins > 0 ? 'dans ' + (mins < 60 ? mins + ' min' : Math.floor(mins / 60) + ' h ' + pad(mins % 60))
+        : mins === 0 ? 'maintenant' : 'prévue il y a ' + (-mins) + ' min';
+      ligneNuit = 'Livraison prévue à ' + grand + (mins > 0 ? ' · ' + detail : '');
+      // fraîcheur de l'information : la tablette ne sait que ce que disent les notifications
+      detail += ' · nouvelles de ' + hm(new Date(l.maj));
+    } else {
+      grand = 'heure inconnue';
+      ligneNuit = esc(l.appli) + ' · ' + esc(l.libelle);
+    }
+    // l'étape en titre, sauf quand elle est déjà écrite en grand
+    $('l-titre').innerHTML = esc(l.appli) + (l.etape === 'arrive' || l.etape === 'livree' ? '' : ' · ' + esc(l.libelle));
+    $('l-heure').innerHTML = grand;
+    $('l-detail').innerHTML = detail || '&nbsp;';
+    nuit.innerHTML = ligneNuit;
+  }
+
   /* ---------- données */
   function load() {
     var x = new XMLHttpRequest();
@@ -501,6 +548,8 @@ body.avec-rappel.avec-alerte .bar { height: 12px; margin: 8px 0 6px; }
           renderUsage(d.usage);
           renderAgenda(d.agenda);
           renderMachine(d.machine);
+          livCfg = d.livraison || null;
+          renderLivraison();
           rappelCfg = d.rappel || null;
           renderRappel();
           lastOk = now().getTime();

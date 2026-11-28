@@ -15,5 +15,8 @@
   "jour_luminosite": null,
   "rappel_texte": "Rituel mensuel des mises à jour du Pi",
   "rappel_jour": "1SA",
-  "healthchecks_api_key": null
+  "healthchecks_api_key": null,
+  "livraison_jeton": null,
+  "livraison_libelle": "Uber Eats",
+  "livraison_marge_min": 30
 }

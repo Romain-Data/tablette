@@ -298,6 +298,82 @@ journal (`journalctl -u tablette | grep alertes`).
 Les noms des checks sont visibles par toute personne du réseau local qui
 ouvre la page. `"alertes_actives": false` désactive tout.
 
+## Livraison en cours (facultatif)
+
+Aucune appli de livraison (Uber Eats, Deliveroo…) n'offre d'API client. Le
+téléphone relaie donc les **notifications** de l'appli au serveur, qui en tire
+l'étape et l'heure prévue. Pendant la commande, l'encadré remplace les
+prévisions des 3 jours : « UBER EATS · EN ROUTE », l'heure prévue en grand
+(ou la fourchette « 21:40 – 21:55 »), « dans 12 min » et l'heure de la
+dernière notification reçue. La nuit, une ligne s'affiche sous l'heure.
+
+**Entre deux notifications**, la tablette garde l'heure prévue et le compte à
+rebours avance chaque minute. Elle ne sait en revanche rien de plus que la
+dernière notification. Uber Eats met à jour sa notification persistante à
+chaque changement d'heure prévue ou d'étape, et chaque mise à jour est relayée.
+
+**Fin de l'encadré** : après « livrée » (affiché encore 10 min), tout de
+suite après « annulée », 30 min après l'heure prévue (`livraison_marge_min`)
+si la notification « livrée » s'est perdue, ou 2 h après la dernière
+notification si aucune heure n'a été reconnue.
+
+**1. Serveur** : dans `config.json`, un jeton long et aléatoire
+(`python3 -c "import secrets; print(secrets.token_urlsafe(24))"`) :
+
+```json
+"livraison_jeton": "<jeton>"
+```
+
+puis `sudo systemctl restart tablette`. Sans jeton, la route n'existe pas.
+
+**2. Téléphone Android : MacroDroid** (gratuit jusqu'à 5 macros).
+
+* Déclencheur : *Notification* → *Notification reçue* → appli **Uber Eats**,
+  texte : *tout*. Activer aussi les notifications **en cours** (persistantes)
+  et leurs mises à jour, si l'option est proposée.
+* Action : *Connectivité* → *Requête HTTP* → **POST** vers
+  `http://<ip-du-pi>:8090/api/livraison`, en-tête `X-Jeton: <jeton>`, corps
+  de type `application/json` :
+  `{"titre": "…", "texte": "…"}`. Insérez le titre et le texte de la
+  notification avec le bouton des *textes magiques* (les noms des variables
+  dépendent de la version de MacroDroid). Si le texte contient des
+  guillemets, le JSON devient invalide, mais le serveur analyse alors le corps
+  brut : ça marche quand même.
+* Réglages Android : donner à MacroDroid l'**accès aux notifications**, et
+  le **retirer de l'optimisation de batterie** (sinon il est mis en veille).
+
+Test depuis n'importe quelle machine du réseau local :
+
+```bash
+curl -X POST http://<ip-du-pi>:8090/api/livraison -H 'X-Jeton: <jeton>' \
+  -d '{"titre": "Commande confirmée", "texte": "Arrivée prévue à 21:15"}'
+```
+
+La réponse indique ce qui a été reconnu (`"reconnu": {"etape": …, "prevue": …}`).
+
+**3. Ajuster la reconnaissance.** Le texte exact des notifications n'est pas
+documenté et peut changer. Les 30 derniers textes reçus sont gardés **en
+mémoire** (jamais sur disque : ils peuvent contenir le prénom du livreur), avec
+ce que le serveur y a reconnu :
+
+```bash
+curl -s localhost:8090/api/livraison -H 'X-Jeton: <jeton>' | python3 -m json.tool
+```
+
+Le journal (`journalctl -u tablette | grep livraison`) ne garde que la
+longueur du texte et le résultat. Les motifs sont dans `server.py`
+(`ETAPES`, `HEURE_RE`, `MINUTES_RE`). Reconnu : heures (`20:15`, `20h15`,
+`8:15 PM`, fourchettes), durées (`12 min`, `12-17 min`), étapes en français et
+en anglais. Une **nouvelle commande ne commence que sur une étape reconnue**
+(confirmée, en préparation, en route, arrivé) : une notification publicitaire
+« −30 % jusqu'à 23h » ne fait pas apparaître d'encadré.
+
+* **Hors du Wi-Fi de la maison**, le téléphone ne joint pas le Pi : les
+  notifications reçues dehors sont perdues (sans gravité, on est en général
+  chez soi quand le livreur arrive).
+* Tout est en mémoire : un redémarrage du service oublie la commande en cours
+  jusqu'à la notification suivante.
+
 ## Rappel mensuel
 
 Un bandeau à contour noir en bas de l'écran rappelle une tâche du mois, par défaut le
