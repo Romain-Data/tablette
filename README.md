@@ -53,6 +53,36 @@ machine.
 `"source_usage"` dans `config.json` force une source : `auto`, `oauth`,
 `logs` ou `aucune`.
 
+## Sécurité
+
+**Aucun secret dans le code ni dans l'historique git.** Le dépôt ne contient
+que du code et un modèle de configuration (`config.example.json`, toutes les
+valeurs sensibles à `null`).
+
+* **Jeton Claude lu à l'exécution, jamais stocké dans le dépôt.** Le serveur le
+  lit au moment de chaque appel : dans le trousseau macOS (entrée « Claude
+  Code-credentials ») sur le Mac, ou dans le fichier local de Claude Code
+  `~/.claude/.credentials.json` sur le Pi / Linux. Ce fichier est en droits 600
+  et n'est jamais copié ailleurs par le serveur. L'identifiant `oauth_client_id`
+  présent dans `server.py` est l'identifiant public de Claude Code, pas un
+  secret.
+* **`config.json` est exclu par `.gitignore`**, tout comme les archives
+  `*.zip`. C'est là que vivent vos valeurs privées : lien ICS de l'agenda, clé
+  healthchecks.io, `livraison_jeton`. Ne le committez jamais, et ne le collez
+  pas dans une issue.
+* **Route non officielle.** Les jauges viennent de
+  `api.anthropic.com/api/oauth/usage`, un endpoint interne d'Anthropic, appelé
+  **avec le jeton de votre propre compte**. Il n'est ni documenté ni garanti :
+  il peut changer ou disparaître sans préavis. Utilisez ce projet pour votre
+  compte uniquement, en connaissance de cause.
+* **Ne jamais exposer le port du tableau de bord sur Internet** (8080 par
+  défaut, 8090 sur le Pi). Le serveur écoute sur toutes les interfaces, sans
+  authentification ni HTTPS, et `/api/data` renvoie l'état de votre
+  abonnement, votre agenda et les alertes de votre machine. Gardez-le sur le
+  réseau local : pas de redirection de port sur la box, pas de tunnel public,
+  et limitez l'accès au sous-réseau du LAN (voir la règle `ufw` plus bas).
+  Pour y accéder de l'extérieur, passez par un VPN (WireGuard, Tailscale…).
+
 ## Agenda (facultatif)
 
 Sous l'horloge : les événements restants d'aujourd'hui et ceux de demain, lus
