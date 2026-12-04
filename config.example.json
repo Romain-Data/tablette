@@ -9,6 +9,7 @@
   "usage_cache_min": 3,
   "agenda_ics_url": null,
   "agenda_cache_min": 10,
+  "agenda_exclure": ["🎾 Débrief"],
   "nuit_debut": "21:00",
   "nuit_fin": "09:00",
   "nuit_luminosite": 5,
