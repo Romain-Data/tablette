@@ -26,6 +26,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -51,6 +52,9 @@ DEFAULT_CONFIG = {
     # Agenda : lien ICS secret (il donne accès aux événements) ; null = pas d'agenda.
     "agenda_ics_url": None,
     "agenda_cache_min": 10,
+    # Événements masqués : titre contenant un de ces textes (sans tenir compte
+    # des majuscules ni des accents), par exemple ["🎾 Débrief"].
+    "agenda_exclure": [],
     "fuseau": "Europe/Paris",       # fuseau des événements sans fuseau et des journées entières
     # Mode nuit : écran noir avec l'heure seule entre ces deux heures (null = désactivé).
     "nuit_debut": "21:00",
@@ -660,8 +664,20 @@ def occurrences(ev, win_start, win_end):
     return out
 
 
-def agenda_items(text, now):
-    """Événements d'aujourd'hui et de demain (heure locale), triés."""
+def sans_accents(texte):
+    """Minuscules sans accents : « Débrief » → « debrief »."""
+    decompose = unicodedata.normalize("NFKD", texte.casefold())
+    return "".join(c for c in decompose if not unicodedata.combining(c))
+
+
+def titre_exclu(titre, motifs):
+    t = sans_accents(titre)
+    return any(m and sans_accents(m) in t for m in motifs)
+
+
+def agenda_items(text, now, exclure=()):
+    """Événements d'aujourd'hui et de demain (heure locale), triés.
+    exclure : textes dont la présence dans le titre masque l'événement."""
     tz = get_tz(None)
     now = now.astimezone(tz)
     debut = dt.datetime(now.year, now.month, now.day, tzinfo=tz)
@@ -676,6 +692,9 @@ def agenda_items(text, now):
     for ev in events:
         if ev.get("STATUS", ({}, ""))[1].strip().upper() == "CANCELLED":
             continue
+        titre = ics_unescape(ev.get("SUMMARY", ({}, ""))[1]).strip() or "(sans titre)"
+        if titre_exclu(titre, exclure):
+            continue
         try:
             occ = occurrences(ev, debut, fin)
         except Exception as e:   # un événement mal formé ne doit pas vider tout l'agenda
@@ -686,7 +705,7 @@ def agenda_items(text, now):
             if "RECURRENCE-ID" not in ev and (uid, s.timestamp()) in modifiees:
                 continue
             items.append({
-                "titre": ics_unescape(ev.get("SUMMARY", ({}, ""))[1]).strip() or "(sans titre)",
+                "titre": titre,
                 "lieu": ics_unescape(ev.get("LOCATION", ({}, ""))[1]).strip(),
                 "debut": int(s.timestamp() * 1000), "fin": int(e.timestamp() * 1000),
                 "journee": journee,
@@ -706,7 +725,10 @@ def fetch_agenda():
         text = r.read().decode("utf-8", errors="replace")
     if "BEGIN:VCALENDAR" not in text[:4096]:
         raise ValueError("le lien ne renvoie pas un calendrier ICS")
-    items = agenda_items(text, dt.datetime.now(dt.timezone.utc))
+    exclure = CFG.get("agenda_exclure") or []
+    if isinstance(exclure, str):     # tolère "texte" au lieu de ["texte"]
+        exclure = [exclure]
+    items = agenda_items(text, dt.datetime.now(dt.timezone.utc), exclure)
     log_agenda_stats(text, items)
     return {"evenements": items, "recu": int(time.time() * 1000)}
 

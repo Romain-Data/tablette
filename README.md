@@ -140,6 +140,11 @@ n'importe qui* → *Créer un lien*, en détails complets).
   occurrences déplacées, événements annulés, fuseaux et heure d'été
   (`"fuseau"`, défaut `Europe/Paris`). Non gérés : `BYSETPOS`, `BYWEEKNO`,
   `BYYEARDAY`, `RDATE`.
+* **Masquer des événements** : `"agenda_exclure": ["🎾 Débrief"]` cache tout
+  événement dont le titre contient un de ces textes. Majuscules et accents
+  ne comptent pas, l'emoji si. Sur le Pi, cela masque les débriefs de tennis
+  (créés avec ce titre exact par le « Protocole tennis » du coffre), tandis
+  que le match lui-même reste affiché.
 * Avec l'agenda, l'horloge rapetisse un peu et la phrase d'explication sous
   les jauges Claude disparaît, pour que tout tienne en 1280×800.
 
