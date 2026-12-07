@@ -91,6 +91,17 @@ body.avec-agenda #usage .explic { display: none; }   /* fait de la place à l'ag
 #n-clock { font-size: 240px; line-height: 1; letter-spacing: -6px; color: #4a4a47; }
 #n-date { font-size: 24px; letter-spacing: 1px; color: #3a3a38; margin-top: 22px; }
 
+/* ---- bouton jour / nuit, en haut à droite, au-dessus de tout (aussi de l'écran noir) */
+#mode { position: fixed; top: 6px; right: 12px; z-index: 20; height: 34px; line-height: 31px;
+        padding: 0 12px 0 9px; border: 1.5px solid #161616; background: #efeee9; color: #161616;
+        font-size: 13px; letter-spacing: 2px; text-transform: uppercase; cursor: pointer; white-space: nowrap;
+        -webkit-tap-highlight-color: rgba(0,0,0,0); }
+#mode svg { width: 18px; height: 18px; display: inline-block; vertical-align: middle; margin: -3px 6px 0 0; }
+#mode i { font-style: normal; color: #6c6c66; margin-left: 6px; }
+body.nuit-on #mode { background: #000; color: #4a4a47; border-color: #2c2c2a; }
+body.nuit-on #mode i { color: #3a3a38; }
+body.nuit-on #mode svg path, body.nuit-on #mode svg circle { stroke: #4a4a47; }
+
 /* ---- bandeaux en bas, à la place du pied de page :
         alerte de la machine = noir plein ; rappel mensuel = contour noir. Les deux s'empilent. */
 .bandeau { display: none; position: absolute; left: 56px; right: 56px; bottom: 12px; height: 38px;
@@ -179,6 +190,7 @@ body.avec-rappel.avec-alerte .bar { height: 12px; margin: 8px 0 6px; }
   <div id="rappel" class="bandeau"></div>
 </div>
 
+<div id="mode"></div>
 <div id="nuit"><div id="n-wrap"><div id="n-clock" class="serif">--:--</div><div id="n-date" class="serif"></div><div id="n-livraison"></div><div id="n-alerte"></div></div></div>
 
 <script>
@@ -258,12 +270,66 @@ body.avec-rappel.avec-alerte .bar { height: 12px; margin: 8px 0 6px; }
     if (s === e) return false;
     return s < e ? (m >= s && m < e) : (m >= s || m < e);   // 21:00 → 09:00 passe par minuit
   }
-  function checkNight(d) {
-    if (!nuitCfg) { $('nuit').style.display = 'none'; return; }   // réglages pas encore reçus
-    var night = isNight(d);
-    if (night !== nuitActive) { nuitActive = night; setBrightness(night); }   // seulement aux changements
-    $('nuit').style.display = night && d.getTime() >= reveilJusqua ? 'block' : 'none';
+
+  /* ---------- choix manuel jour / nuit (bouton en haut à droite)
+     Prioritaire sur la plage horaire jusqu'à la prochaine bascule automatique (nuit.debut ou nuit.fin),
+     puis la règle horaire reprend. Mémorisé sur la tablette : survit aux rechargements de la page.
+     Revenir au mode que donnerait l'horloge annule simplement le choix manuel. */
+  var forceMode = memo('mode_force');                       // 'jour', 'nuit' ou null
+  var forceJusqua = parseInt(memo('mode_force_jusqua'), 10) || 0;   // 0 = jusqu'au prochain toucher
+  if (forceMode !== 'jour' && forceMode !== 'nuit') forceMode = null;
+
+  function setForce(mode, jusqua) {
+    forceMode = mode; forceJusqua = jusqua || 0;
+    memo('mode_force', mode || '');
+    memo('mode_force_jusqua', forceJusqua);
   }
+  // Prochaine heure (en ms) où la règle 21 h – 9 h change d'elle-même.
+  function prochaineBascule(d) {
+    if (!nuitCfg || nuitCfg.debut === nuitCfg.fin) return 0;
+    var best = 0, bornes = [nuitCfg.debut, nuitCfg.fin];
+    for (var i = 0; i < bornes.length; i++) {
+      var c = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, bornes[i]).getTime();
+      if (c <= d.getTime()) c = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, bornes[i]).getTime();
+      if (!best || c < best) best = c;
+    }
+    return best;
+  }
+  function nightNow(d) {
+    if (forceMode) {
+      if (!forceJusqua && nuitCfg) forceJusqua = prochaineBascule(d);   // choisi avant de recevoir les réglages
+      if (!forceJusqua || d.getTime() < forceJusqua) return forceMode === 'nuit';
+      setForce(null);                                         // bascule automatique atteinte
+    }
+    return isNight(d);
+  }
+  var SOLEIL = '<svg viewBox="0 0 48 48" fill="none" stroke="#161616" stroke-width="3" stroke-linecap="round">' +
+    '<circle cx="24" cy="24" r="8"/><path d="M24 5v5M24 38v5M5 24h5M38 24h5M10.6 10.6l3.5 3.5M33.9 33.9l3.5 3.5M10.6 37.4l3.5-3.5M33.9 14.1l3.5-3.5"/></svg>';
+  var LUNE = '<svg viewBox="0 0 48 48" fill="none" stroke="#161616" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M31 8a16 16 0 1 0 9 27A14 14 0 0 1 31 8z"/></svg>';
+  var modeHtml = '';
+  function renderMode(night) {
+    // le bouton propose l'autre mode ; « manuel » rappelle que la règle horaire est suspendue
+    var h = (night ? SOLEIL + 'Jour' : LUNE + 'Nuit') + (forceMode ? '<i>· manuel</i>' : '');
+    if (h !== modeHtml) { modeHtml = h; $('mode').innerHTML = h; }
+  }
+
+  function checkNight(d) {
+    var night = nightNow(d);
+    // seulement aux changements, et une fois les réglages reçus (sinon la luminosité du matin n'est jamais rétablie)
+    if (nuitCfg && night !== nuitActive) { nuitActive = night; setBrightness(night); }
+    bodyClass('nuit-on', night && d.getTime() >= reveilJusqua);
+    $('nuit').style.display = night && d.getTime() >= reveilJusqua ? 'block' : 'none';
+    renderMode(night);
+  }
+  $('mode').onclick = function (e) {
+    if (e && e.stopPropagation) e.stopPropagation();
+    var d = now(), voulu = nightNow(d) ? 'jour' : 'nuit';
+    if ((voulu === 'nuit') === isNight(d)) setForce(null);   // retour à la règle horaire
+    else setForce(voulu, prochaineBascule(d));
+    reveilJusqua = 0;
+    checkNight(d);
+  };
 
   /* ---------- heure */
   function tick() {
