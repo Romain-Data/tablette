@@ -283,6 +283,14 @@ De 21 h à 9 h (`"nuit_debut"`, `"nuit_fin"` dans `config.json` ; `null` pour
 désactiver), la page devient noire avec l'heure seule, en gris sombre.
 **Toucher l'écran** affiche le tableau de bord complet pendant 1 minute.
 
+**Bouton jour / nuit** (en haut à droite, aussi sur l'écran noir) : il force
+l'autre mode, en priorité sur la plage horaire, **jusqu'à la prochaine bascule
+automatique** (21 h ou 9 h), puis la règle horaire reprend. Exemples : nuit
+forcée à 15 h → noir jusqu'à 21 h, puis nuit normale ; jour forcé à 22 h →
+tableau affiché toute la nuit, jusqu'à 9 h. La mention « manuel » sur le bouton
+signale le forçage ; un nouveau toucher revient à l'horaire. Le choix est
+mémorisé sur la tablette (il survit à un rechargement de la page).
+
 Une page web ne peut pas baisser le **rétroéclairage** : un écran LCD qui
 affiche du noir éclaire encore un peu. Pour vraiment assombrir, la page
 utilise l'interface JavaScript de **Fully Kiosk** quand elle est disponible :
