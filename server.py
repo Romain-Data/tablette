@@ -51,6 +51,7 @@ DEFAULT_CONFIG = {
     "oauth_usage_url": "https://api.anthropic.com/api/oauth/usage",
     # Agenda : lien ICS secret (il donne accès aux événements) ; null = pas d'agenda.
     "agenda_ics_url": None,
+    "menus_port": None,      # port de la page des menus sur la même machine ; vide = pas de bouton
     "agenda_cache_min": 10,
     # Événements masqués : titre contenant un de ces textes (sans tenir compte
     # des majuscules ni des accents), par exemple ["🎾 Débrief"].
@@ -1089,6 +1090,8 @@ class Handler(BaseHTTPRequestHandler):
                 "meteo": CACHE.get("meteo", CFG["meteo_cache_min"] * 60, fetch_weather),
                 "usage": CACHE.get("usage", CFG["usage_cache_min"] * 60, fetch_usage),
             }
+            if CFG.get("menus_port"):
+                payload["menus_port"] = int(CFG["menus_port"])
             if CFG.get("agenda_ics_url"):
                 payload["agenda"] = CACHE.get("agenda", CFG["agenda_cache_min"] * 60, fetch_agenda)
             if CFG.get("livraison_jeton"):

@@ -102,6 +102,12 @@ body.nuit-on #mode { background: #000; color: #4a4a47; border-color: #2c2c2a; }
 body.nuit-on #mode i { color: #3a3a38; }
 body.nuit-on #mode svg path, body.nuit-on #mode svg circle { stroke: #4a4a47; }
 
+/* ---- accès à la page des menus (en haut à gauche, seulement si « menus_port » est réglé) */
+#menus { display: none; position: fixed; top: 6px; left: 12px; z-index: 20; height: 34px; line-height: 31px;
+         padding: 0 14px; border: 1.5px solid #161616; background: #efeee9; color: #161616; text-decoration: none;
+         font-size: 13px; letter-spacing: 2px; text-transform: uppercase; -webkit-tap-highlight-color: rgba(0,0,0,0); }
+body.nuit-on #menus { background: #000; color: #4a4a47; border-color: #2c2c2a; }
+
 /* ---- bandeaux en bas, à la place du pied de page :
         alerte de la machine = noir plein ; rappel mensuel = contour noir. Les deux s'empilent. */
 .bandeau { display: none; position: absolute; left: 56px; right: 56px; bottom: 12px; height: 38px;
@@ -191,6 +197,7 @@ body.avec-rappel.avec-alerte .bar { height: 12px; margin: 8px 0 6px; }
 </div>
 
 <div id="mode"></div>
+<a id="menus">Menus</a>
 <div id="nuit"><div id="n-wrap"><div id="n-clock" class="serif">--:--</div><div id="n-date" class="serif"></div><div id="n-livraison"></div><div id="n-alerte"></div></div></div>
 
 <script>
@@ -601,6 +608,10 @@ body.avec-rappel.avec-alerte .bar { height: 12px; margin: 8px 0 6px; }
           if (d.version) {
             // nouveau code déployé (git pull ou redémarrage du service) : recharger la page
             if (version && d.version !== version) { location.reload(true); return; }
+            if (d.menus_port) {
+              $('menus').href = 'http://' + location.hostname + ':' + d.menus_port + '/?tablette';
+              $('menus').style.display = 'block';
+            }
             version = d.version;
           }
           if (d.maintenant) offset = d.maintenant - new Date().getTime();

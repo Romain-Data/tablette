@@ -417,6 +417,11 @@ en anglais. Une **nouvelle commande ne commence que sur une étape reconnue**
 * Tout est en mémoire : un redémarrage du service oublie la commande en cours
   jusqu'à la notification suivante.
 
+## Bouton « Menus »
+
+* `"menus_port"` : port de la page des menus servie par la même machine (8091 sur le Pi). Affiche le bouton
+  « Menus » en haut à gauche ; vide = pas de bouton.
+
 ## Rappel mensuel
 
 Un bandeau à contour noir en bas de l'écran rappelle une tâche du mois, par défaut le

@@ -7,6 +7,7 @@
   "source_usage": "auto",
   "meteo_cache_min": 15,
   "usage_cache_min": 3,
+  "menus_port": null,
   "agenda_ics_url": null,
   "agenda_cache_min": 10,
   "agenda_exclure": ["🎾 Débrief"],
